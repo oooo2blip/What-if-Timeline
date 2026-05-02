@@ -175,7 +175,35 @@ async function performSearch() {
   await store.search(keyword.value || undefined, selectedTag.value || undefined)
 }
 
+function findBranchPath(branches, targetId, path = []) {
+  for (const branch of branches) {
+    const currentPath = [...path, branch]
+    if (branch.id === targetId) {
+      return currentPath
+    }
+    if (branch.children && branch.children.length > 0) {
+      const found = findBranchPath(branch.children, targetId, currentPath)
+      if (found) {
+        return found
+      }
+    }
+  }
+  return null
+}
+
 function navigateToBranch(branch) {
+  const node = store.nodes.find(n => n.id === branch.node_id)
+  if (node && node.branches) {
+    const path = findBranchPath(node.branches, branch.id)
+    if (path && path.length > 0) {
+      const branchIds = path.map(b => b.id).join(',')
+      router.push({
+        path: `/node/${branch.node_id}`,
+        query: { branchIds }
+      })
+      return
+    }
+  }
   router.push(`/node/${branch.node_id}`)
 }
 

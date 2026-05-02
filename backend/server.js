@@ -401,6 +401,16 @@ app.get('/api/search', (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`服务器运行在 http://localhost:${PORT}`);
-});
+async function startServer() {
+  try {
+    await db.init();
+    app.listen(PORT, () => {
+      console.log(`服务器运行在 http://localhost:${PORT}`);
+    });
+  } catch (err) {
+    console.error('数据库初始化失败:', err);
+    process.exit(1);
+  }
+}
+
+startServer();
