@@ -900,7 +900,7 @@ function getMaxOrderIndex(nodeId, parentBranchId) {
 
 app.put('/api/branches/:id/reorder', (req, res) => {
   const branchId = req.params.id;
-  const { newIndex, targetParentId } = req.body;
+  const { newIndex, targetParentId, targetNodeId } = req.body;
 
   try {
     const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(branchId);
@@ -909,51 +909,70 @@ app.put('/api/branches/:id/reorder', (req, res) => {
     }
 
     const now = getTimestamp();
-    const nodeId = branch.node_id;
+    const oldNodeId = branch.node_id;
     const oldParentId = branch.parent_branch_id;
+    
+    const newNodeId = targetNodeId || oldNodeId;
+    const finalTargetParentId = targetParentId !== undefined ? targetParentId : oldParentId;
 
-    if (targetParentId !== undefined && targetParentId !== oldParentId) {
-      if (targetParentId !== null) {
-        const targetParent = db.prepare('SELECT * FROM branches WHERE id = ?').get(targetParentId);
+    const isMovingToDifferentNode = newNodeId !== oldNodeId;
+    const isChangingParent = finalTargetParentId !== oldParentId || isMovingToDifferentNode;
+
+    if (isChangingParent) {
+      if (finalTargetParentId !== null) {
+        const targetParent = db.prepare('SELECT * FROM branches WHERE id = ?').get(finalTargetParentId);
         if (!targetParent) {
           return res.status(404).json({ error: '目标父分支不存在' });
         }
-        if (targetParent.node_id !== nodeId) {
-          return res.status(400).json({ error: '只能在同一节点内移动分支' });
-        }
-        if (isDescendant(branchId, targetParentId)) {
+        if (isDescendant(branchId, finalTargetParentId)) {
           return res.status(400).json({ error: '无法将分支移动到其子分支下，会造成循环引用' });
         }
       }
 
-      const siblings = db.prepare(`
+      const oldSiblings = db.prepare(`
         SELECT id, order_index FROM branches 
         WHERE node_id = ? AND parent_branch_id IS ?
         ORDER BY order_index
-      `).all(nodeId, oldParentId);
+      `).all(oldNodeId, oldParentId);
 
-      for (let i = 0; i < siblings.length; i++) {
-        if (siblings[i].id === branchId) {
-          for (let j = i + 1; j < siblings.length; j++) {
-            db.prepare('UPDATE branches SET order_index = ? WHERE id = ?').run(j - 1, siblings[j].id);
+      for (let i = 0; i < oldSiblings.length; i++) {
+        if (oldSiblings[i].id === branchId) {
+          for (let j = i + 1; j < oldSiblings.length; j++) {
+            db.prepare('UPDATE branches SET order_index = ? WHERE id = ?').run(j - 1, oldSiblings[j].id);
           }
           break;
         }
       }
 
-      const targetMaxIndex = getMaxOrderIndex(nodeId, targetParentId);
+      const targetMaxIndex = getMaxOrderIndex(newNodeId, finalTargetParentId);
       const newOrderIndex = newIndex !== undefined ? Math.min(newIndex, targetMaxIndex + 1) : targetMaxIndex + 1;
 
       db.prepare(`
-        UPDATE branches SET parent_branch_id = ?, order_index = ?, updated_at = ? 
+        UPDATE branches SET 
+          node_id = ?, 
+          parent_branch_id = ?, 
+          order_index = ?, 
+          updated_at = ? 
         WHERE id = ?
-      `).run(targetParentId, newOrderIndex, now, branchId);
+      `).run(newNodeId, finalTargetParentId, newOrderIndex, now, branchId);
+
+      function updateChildrenNodeId(parentBranchId, newNodeId) {
+        const children = db.prepare('SELECT id FROM branches WHERE parent_branch_id = ?').all(parentBranchId);
+        for (const child of children) {
+          db.prepare('UPDATE branches SET node_id = ? WHERE id = ?').run(newNodeId, child.id);
+          updateChildrenNodeId(child.id, newNodeId);
+        }
+      }
+      
+      if (isMovingToDifferentNode) {
+        updateChildrenNodeId(branchId, newNodeId);
+      }
 
       const targetSiblings = db.prepare(`
         SELECT id, order_index FROM branches 
         WHERE node_id = ? AND parent_branch_id IS ? AND id != ?
         ORDER BY order_index
-      `).all(nodeId, targetParentId, branchId);
+      `).all(newNodeId, finalTargetParentId, branchId);
 
       for (let i = 0; i < targetSiblings.length; i++) {
         const newIdx = i >= newOrderIndex ? i + 1 : i;
@@ -966,7 +985,7 @@ app.put('/api/branches/:id/reorder', (req, res) => {
         SELECT id, order_index FROM branches 
         WHERE node_id = ? AND parent_branch_id IS ?
         ORDER BY order_index
-      `).all(nodeId, oldParentId);
+      `).all(oldNodeId, oldParentId);
 
       let currentIndex = -1;
       for (let i = 0; i < siblings.length; i++) {

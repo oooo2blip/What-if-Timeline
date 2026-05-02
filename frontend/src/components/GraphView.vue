@@ -1,19 +1,58 @@
 <template>
-  <div class="graph-view relative" ref="graphContainer">
-    <div class="absolute top-2 right-2 z-10 flex flex-col gap-2">
+  <div 
+    ref="graphContainer"
+    class="graph-view relative"
+    :class="{ 'panning': isPanning }"
+    @mousedown="handleCanvasMouseDown"
+    @mousemove="handleCanvasMouseMove"
+    @mouseup="handleCanvasMouseUp"
+    @mouseleave="handleCanvasMouseUp"
+    @wheel="handleWheel"
+    @touchstart="handleTouchStart"
+    @touchmove="handleTouchMove"
+    @touchend="handleTouchEnd"
+  >
+    <div class="absolute top-2 right-2 z-20 flex flex-col gap-2">
+      <div class="bg-white rounded-lg shadow p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-medium text-gray-700">缩放</span>
+          <span class="text-xs text-gray-500">{{ Math.round(scale * 100) }}%</span>
+        </div>
+        <div class="flex gap-1">
+          <button 
+            @click="zoomIn"
+            class="flex-1 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+          >
+            +
+          </button>
+          <button 
+            @click="zoomOut"
+            class="flex-1 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+          >
+            -
+          </button>
+          <button 
+            @click="resetView"
+            class="flex-1 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+          >
+            重置
+          </button>
+        </div>
+      </div>
+
       <div class="bg-white rounded-lg shadow p-3">
         <h3 class="text-sm font-medium text-gray-700 mb-2">图例</h3>
-        <div class="space-y-1 text-xs">
+        <div class="space-y-1.5 text-xs">
           <div class="flex items-center gap-2">
-            <div class="w-4 h-0.5 bg-blue-500"></div>
+            <div class="w-5 h-0.5 bg-blue-500"></div>
             <span class="text-gray-600">因果关系</span>
           </div>
           <div class="flex items-center gap-2">
-            <div class="w-4 h-0.5 bg-green-500"></div>
+            <div class="w-5 h-0.5 bg-green-500"></div>
             <span class="text-gray-600">影响关系</span>
           </div>
           <div class="flex items-center gap-2">
-            <div class="w-4 h-0.5 bg-purple-500"></div>
+            <div class="w-5 h-0.5 bg-purple-500"></div>
             <span class="text-gray-600">对比关系</span>
           </div>
         </div>
@@ -54,113 +93,265 @@
           点击两个节点来创建关系
         </div>
       </div>
+
+      <div class="bg-white rounded-lg shadow p-3">
+        <button 
+          @click="runForceLayout"
+          :disabled="isLayoutRunning"
+          class="w-full px-3 py-2 text-sm bg-indigo-500 text-white rounded hover:bg-indigo-600 disabled:bg-gray-400 transition-colors"
+        >
+          {{ isLayoutRunning ? '布局中...' : '自动布局' }}
+        </button>
+        <p class="text-xs text-gray-500 mt-2 text-center">
+          使用力导向算法自动排列节点
+        </p>
+      </div>
     </div>
 
-    <svg class="absolute inset-0 w-full h-full pointer-events-none" style="z-index: 1;">
-      <g v-for="relation in allRelations" :key="relation.id">
-        <defs v-if="relation.type === 'cause'">
-          <marker :id="`arrow-cause-${relation.id}`" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L0,6 L9,3 z" fill="#3B82F6" />
-          </marker>
-        </defs>
-        <defs v-else-if="relation.type === 'effect'">
-          <marker :id="`arrow-effect-${relation.id}`" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L0,6 L9,3 z" fill="#10B981" />
-          </marker>
-        </defs>
-        <defs v-else>
-          <marker :id="`arrow-compare-${relation.id}`" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
-            <path d="M0,0 L0,6 L9,3 z" fill="#8B5CF6" />
-          </marker>
-        </defs>
-        
+    <svg 
+      ref="svgRef"
+      class="absolute inset-0 w-full h-full"
+      style="z-index: 1; overflow: visible;"
+      :style="{ 
+        transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+        transformOrigin: '0 0'
+      }"
+    >
+      <defs>
+        <marker v-if="allRelations.length > 0" id="arrow-cause" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,6 L9,3 z" fill="#3B82F6" />
+        </marker>
+        <marker v-if="allRelations.length > 0" id="arrow-effect" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,6 L9,3 z" fill="#10B981" />
+        </marker>
+        <marker v-if="allRelations.length > 0" id="arrow-compare" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,6 L9,3 z" fill="#8B5CF6" />
+        </marker>
+      </defs>
+
+      <g 
+        v-for="relation in allRelations" 
+        :key="relation.id"
+        class="relation-line"
+        :class="{ 'hovered': hoveredRelation?.id === relation.id }"
+      >
         <line 
           :x1="getNodeX(relation.source_id)" 
           :y1="getNodeY(relation.source_id)" 
           :x2="getNodeX(relation.target_id)" 
           :y2="getNodeY(relation.target_id)"
           :stroke="getRelationColor(relation.type)"
-          stroke-width="2"
-          :marker-end="`url(#arrow-${relation.type}-${relation.id})`"
+          stroke-width="3"
+          :marker-end="`url(#arrow-${relation.type})`"
+          :opacity="hoveredRelation?.id === relation.id ? 1 : 0.6"
+          class="pointer-events-none"
+        />
+        <line 
+          :x1="getNodeX(relation.source_id)" 
+          :y1="getNodeY(relation.source_id)" 
+          :x2="getNodeX(relation.target_id)" 
+          :y2="getNodeY(relation.target_id)"
+          stroke="transparent"
+          stroke-width="15"
+          class="cursor-pointer"
+          style="pointer-events: stroke;"
+          @mouseenter="hoverRelation(relation)"
+          @mouseleave="unhoverRelation"
+          @click="showRelationDetail(relation)"
         />
       </g>
     </svg>
 
     <div 
-      v-for="node in displayNodes" 
-      :key="node.id"
-      class="absolute cursor-move select-none"
-      :style="{
-        left: `${node.position_x || 100}px`,
-        top: `${node.position_y || 100}px`,
-        transform: 'translate(-50%, -50%)',
-        zIndex: selectedNodes.includes(node.id) ? 20 : 10
-      }"
-      :class="{
-        'ring-2 ring-blue-500': selectedNodes.includes(node.id),
-        'ring-2 ring-yellow-500': isDragging
-      }"
-      @mousedown="startDrag($event, node)"
-      @touchstart="startDrag($event, node)"
-      @click="handleNodeClick(node)"
+      ref="nodesContainer"
+      class="absolute inset-0"
+      style="z-index: 10; pointer-events: none;"
     >
       <div 
-        class="bg-white rounded-lg shadow-lg border-2 min-w-48"
-        :class="[
-          node.is_key_node ? 'border-amber-400' : 'border-gray-200',
-          selectedNodes.includes(node.id) ? 'border-blue-500' : ''
-        ]"
+        v-for="node in displayNodes" 
+        :key="node.id"
+        class="absolute cursor-move select-none pointer-events-auto"
+        :style="{
+          left: `${getNodeX(node.id) + pan.x}px`,
+          top: `${getNodeY(node.id) + pan.y}px`,
+          transform: `translate(-50%, -50%) scale(${scale})`,
+          transformOrigin: 'center center',
+          zIndex: selectedNodes.includes(node.id) ? 20 : 10
+        }"
+        :class="{
+          'ring-2 ring-blue-500': selectedNodes.includes(node.id),
+          'ring-2 ring-yellow-500': isDragging && draggingNode?.id === node.id
+        }"
+        @mousedown="startDrag($event, node)"
+        @touchstart="startDrag($event, node)"
+        @click="handleNodeClick(node)"
       >
-        <div class="p-3">
-          <div class="flex items-center justify-between gap-2">
+        <div 
+          class="bg-white rounded-lg shadow-lg border-2 min-w-48"
+          :class="[
+            node.is_key_node ? 'border-amber-400' : 'border-gray-200',
+            selectedNodes.includes(node.id) ? 'border-blue-500' : ''
+          ]"
+        >
+          <div class="p-3">
+            <div class="flex justify-between items-start">
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center space-x-2">
+                  <span 
+                    class="font-semibold text-gray-800 truncate"
+                    :class="node.is_key_node ? 'text-amber-800' : ''"
+                  >
+                    {{ node.title }}
+                  </span>
+                  <span v-if="node.is_key_node" class="text-amber-500 flex-shrink-0">
+                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.922-.755 1.688-1.538 1.118l-2.8-2.034a1 1 0 00-1.176 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                    </svg>
+                  </span>
+                </div>
+                
+                <div class="text-xs text-gray-500 mt-1">
+                  {{ formatDate(node.date) }}
+                </div>
+                
+                <div class="mt-2 flex flex-wrap gap-1">
+                  <span 
+                    v-for="tag in node.tags" 
+                    :key="tag.id"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs"
+                    :style="{ backgroundColor: tag.color + '20', color: tag.color }"
+                  >
+                    {{ tag.name }}
+                  </span>
+                </div>
+                
+                <div v-if="node.branches && node.branches.length > 0" class="mt-2 text-xs text-gray-500">
+                  {{ countTotalBranches(node.branches) }} 个分支
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          <div class="bg-gray-50 px-3 py-2 border-t border-gray-100 rounded-b-lg">
+            <div class="flex justify-end gap-1">
+              <button 
+                @click.stop="$emit('view-node', node)"
+                class="px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 rounded transition-colors"
+              >
+                查看
+              </button>
+              <button 
+                @click.stop="$emit('edit-node', node)"
+                class="px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 rounded transition-colors"
+              >
+                编辑
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="hoveredRelation"
+      class="absolute z-30 bg-white rounded-lg shadow-lg border border-gray-200 p-3 pointer-events-none"
+      :style="{
+        left: `${hoverPosition.x + 15}px`,
+        top: `${hoverPosition.y + 15}px`
+      }"
+    >
+      <div class="text-xs space-y-1">
+        <div class="font-medium text-gray-800">
+          关系: {{ getRelationTypeLabel(hoveredRelation.type) }}
+        </div>
+        <div class="text-gray-600">
+          从: {{ getNodeTitle(hoveredRelation.source_id) }}
+        </div>
+        <div class="text-gray-600">
+          到: {{ getNodeTitle(hoveredRelation.target_id) }}
+        </div>
+        <div class="text-gray-400 text-xs mt-1">
+          点击查看详情
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="showRelationDetailModal"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showRelationDetailModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <h3 class="text-lg font-semibold text-gray-900 mb-4">关系详情</h3>
+        
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">关系类型</label>
             <span 
-              class="font-semibold text-gray-800 truncate"
-              :class="node.is_key_node ? 'text-amber-800' : ''"
+              class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium"
+              :class="getRelationBadgeClass(selectedRelation?.type)"
             >
-              {{ node.title }}
-            </span>
-            <span v-if="node.is_key_node" class="text-amber-500 flex-shrink-0">
-              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-              </svg>
+              {{ getRelationTypeLabel(selectedRelation?.type) }}
             </span>
           </div>
           
-          <div class="text-xs text-gray-500 mt-1">
-            {{ formatDate(node.date) }}
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">源节点</label>
+            <p class="text-gray-800">{{ getNodeTitle(selectedRelation?.source_id) }}</p>
           </div>
           
-          <div class="mt-2 flex flex-wrap gap-1">
-            <span 
-              v-for="tag in node.tags" 
-              :key="tag.id"
-              class="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs"
-              :style="{ backgroundColor: tag.color + '20', color: tag.color }"
-            >
-              {{ tag.name }}
-            </span>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">目标节点</label>
+            <p class="text-gray-800">{{ getNodeTitle(selectedRelation?.target_id) }}</p>
           </div>
           
-          <div v-if="node.branches && node.branches.length > 0" class="mt-2 text-xs text-gray-500">
-            {{ countTotalBranches(node.branches) }} 个分支
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">创建时间</label>
+            <p class="text-gray-600">{{ selectedRelation ? formatDateTime(selectedRelation.created_at) : '' }}</p>
           </div>
         </div>
         
-        <div class="bg-gray-50 px-3 py-2 border-t border-gray-100 rounded-b-lg">
-          <div class="flex justify-end gap-1">
-            <button 
-              @click.stop="$emit('view-node', node)"
-              class="px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 rounded transition-colors"
-            >
-              查看
-            </button>
-            <button 
-              @click.stop="$emit('edit-node', node)"
-              class="px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 rounded transition-colors"
-            >
-              编辑
-            </button>
-          </div>
+        <div class="flex justify-between items-center mt-6 pt-4 border-t">
+          <button 
+            @click="confirmDeleteRelation"
+            class="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+          >
+            删除关系
+          </button>
+          <button 
+            @click="showRelationDetailModal = false"
+            class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-lg transition-colors"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="showDeleteConfirm"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showDeleteConfirm = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-sm w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">确认删除</h3>
+        <p class="text-gray-600 mb-6">
+          确定要删除这个 {{ getRelationTypeLabel(selectedRelation?.type) }} 关系吗？
+        </p>
+        <div class="flex justify-end gap-3">
+          <button 
+            @click="showDeleteConfirm = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="executeDeleteRelation"
+            :disabled="store.loading"
+            class="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white rounded-lg transition-colors"
+          >
+            {{ store.loading ? '删除中...' : '确认删除' }}
+          </button>
         </div>
       </div>
     </div>
@@ -168,7 +359,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useTimelineStore } from '../stores/timelineStore'
 
 const store = useTimelineStore()
@@ -187,16 +378,34 @@ const props = defineProps({
 const emit = defineEmits(['view-node', 'edit-node'])
 
 const graphContainer = ref(null)
+const svgRef = ref(null)
+
 const selectedNodes = ref([])
 const isDragging = ref(false)
 const draggingNode = ref(null)
 const dragOffset = ref({ x: 0, y: 0 })
 
+const scale = ref(1)
+const pan = ref({ x: 0, y: 0 })
+const isPanning = ref(false)
+const panStart = ref({ x: 0, y: 0 })
+
+const hoveredRelation = ref(null)
+const hoverPosition = ref({ x: 0, y: 0 })
+const selectedRelation = ref(null)
+const showRelationDetailModal = ref(false)
+const showDeleteConfirm = ref(false)
+
+const isLayoutRunning = ref(false)
+
+const nodePositions = ref({})
+const nodeVelocities = ref({})
+
 const displayNodes = computed(() => {
   return props.nodes.map((node, index) => ({
     ...node,
-    position_x: node.position_x || 100 + (index % 3) * 250,
-    position_y: node.position_y || 100 + Math.floor(index / 3) * 200
+    position_x: getNodePosition(node.id, index).x,
+    position_y: getNodePosition(node.id, index).y
   }))
 })
 
@@ -204,14 +413,40 @@ const allRelations = computed(() => {
   return props.relations || []
 })
 
+function getNodePosition(nodeId, index) {
+  if (nodePositions.value[nodeId]) {
+    return nodePositions.value[nodeId]
+  }
+  
+  const defaultX = 100 + (index % 3) * 280
+  const defaultY = 100 + Math.floor(index / 3) * 220
+  
+  const node = props.nodes.find(n => n.id === nodeId)
+  if (node && node.position_x !== null && node.position_x !== undefined) {
+    nodePositions.value[nodeId] = {
+      x: node.position_x,
+      y: node.position_y || defaultY
+    }
+    return nodePositions.value[nodeId]
+  }
+  
+  nodePositions.value[nodeId] = { x: defaultX, y: defaultY }
+  return nodePositions.value[nodeId]
+}
+
 function getNodeX(nodeId) {
-  const node = displayNodes.value.find(n => n.id === nodeId)
-  return node?.position_x || 100
+  const pos = nodePositions.value[nodeId]
+  return pos?.x || 100
 }
 
 function getNodeY(nodeId) {
-  const node = displayNodes.value.find(n => n.id === nodeId)
-  return node?.position_y || 100
+  const pos = nodePositions.value[nodeId]
+  return pos?.y || 100
+}
+
+function getNodeTitle(nodeId) {
+  const node = props.nodes.find(n => n.id === nodeId)
+  return node?.title || '未知节点'
 }
 
 function getRelationColor(type) {
@@ -223,9 +458,33 @@ function getRelationColor(type) {
   }
 }
 
+function getRelationTypeLabel(type) {
+  switch (type) {
+    case 'cause': return '因果'
+    case 'effect': return '影响'
+    case 'compare': return '对比'
+    default: return '未知'
+  }
+}
+
+function getRelationBadgeClass(type) {
+  switch (type) {
+    case 'cause': return 'bg-blue-100 text-blue-800'
+    case 'effect': return 'bg-green-100 text-green-800'
+    case 'compare': return 'bg-purple-100 text-purple-800'
+    default: return 'bg-gray-100 text-gray-800'
+  }
+}
+
 function formatDate(dateStr) {
   const date = new Date(dateStr)
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+function formatDateTime(dateStr) {
+  if (!dateStr) return ''
+  const date = new Date(dateStr)
+  return date.toLocaleString('zh-CN')
 }
 
 function countTotalBranches(branches) {
@@ -265,18 +524,156 @@ async function createRelation(type) {
   clearSelection()
 }
 
-function startDrag(event, node) {
+function hoverRelation(relation) {
+  hoveredRelation.value = relation
+}
+
+function unhoverRelation() {
+  hoveredRelation.value = null
+}
+
+function showRelationDetail(relation) {
+  selectedRelation.value = relation
+  showRelationDetailModal.value = true
+}
+
+function confirmDeleteRelation() {
+  showRelationDetailModal.value = false
+  showDeleteConfirm.value = true
+}
+
+async function executeDeleteRelation() {
+  if (!selectedRelation.value) return
+  
+  const success = await store.deleteRelation(selectedRelation.value.id)
+  if (success) {
+    showDeleteConfirm.value = false
+    selectedRelation.value = null
+  }
+}
+
+function getEventClient(event) {
+  if (event.touches && event.touches.length > 0) {
+    return { x: event.touches[0].clientX, y: event.touches[0].clientY }
+  }
+  return { x: event.clientX, y: event.clientY }
+}
+
+function handleCanvasMouseDown(event) {
+  if (event.target === svgRef.value || event.target === graphContainer.value) {
+    const client = getEventClient(event)
+    isPanning.value = true
+    panStart.value = {
+      x: client.x - pan.value.x,
+      y: client.y - pan.value.y
+    }
+    event.preventDefault()
+  }
+}
+
+function handleCanvasMouseMove(event) {
+  if (isPanning.value) {
+    const client = getEventClient(event)
+    pan.value = {
+      x: client.x - panStart.value.x,
+      y: client.y - panStart.value.y
+    }
+  }
+  
+  if (hoveredRelation.value) {
+    const rect = graphContainer.value?.getBoundingClientRect()
+    if (rect) {
+      const client = getEventClient(event)
+      hoverPosition.value = {
+        x: client.x - rect.left,
+        y: client.y - rect.top
+      }
+    }
+  }
+}
+
+function handleCanvasMouseUp() {
+  isPanning.value = false
+}
+
+function handleWheel(event) {
   event.preventDefault()
   
-  const clientX = event.touches ? event.touches[0].clientX : event.clientX
-  const clientY = event.touches ? event.touches[0].clientY : event.clientY
+  const delta = event.deltaY > 0 ? 0.9 : 1.1
+  const newScale = Math.max(0.3, Math.min(3, scale.value * delta))
   
-  const nodeElement = event.currentTarget
-  const rect = nodeElement.getBoundingClientRect()
+  const rect = graphContainer.value?.getBoundingClientRect()
+  if (rect) {
+    const mouseX = event.clientX - rect.left
+    const mouseY = event.clientY - rect.top
+    
+    pan.value = {
+      x: mouseX - (mouseX - pan.value.x) * (newScale / scale.value),
+      y: mouseY - (mouseY - pan.value.y) * (newScale / scale.value)
+    }
+  }
+  
+  scale.value = newScale
+}
+
+function zoomIn() {
+  scale.value = Math.min(3, scale.value * 1.2)
+}
+
+function zoomOut() {
+  scale.value = Math.max(0.3, scale.value / 1.2)
+}
+
+function resetView() {
+  scale.value = 1
+  pan.value = { x: 0, y: 0 }
+}
+
+let lastTouchDistance = 0
+
+function handleTouchStart(event) {
+  if (event.touches.length === 2) {
+    const dx = event.touches[0].clientX - event.touches[1].clientX
+    const dy = event.touches[0].clientY - event.touches[1].clientY
+    lastTouchDistance = Math.sqrt(dx * dx + dy * dy)
+  }
+}
+
+function handleTouchMove(event) {
+  if (event.touches.length === 2) {
+    event.preventDefault()
+    const dx = event.touches[0].clientX - event.touches[1].clientX
+    const dy = event.touches[0].clientY - event.touches[1].clientY
+    const distance = Math.sqrt(dx * dx + dy * dy)
+    
+    if (lastTouchDistance > 0) {
+      const delta = distance / lastTouchDistance
+      scale.value = Math.max(0.3, Math.min(3, scale.value * delta))
+    }
+    
+    lastTouchDistance = distance
+  }
+}
+
+function handleTouchEnd() {
+  lastTouchDistance = 0
+}
+
+function startDrag(event, node) {
+  event.preventDefault()
+  event.stopPropagation()
+  
+  const client = getEventClient(event)
+  
+  const nodeX = getNodeX(node.id)
+  const nodeY = getNodeY(node.id)
+  
+  const screenNodeX = nodeX * scale.value + pan.value.x
+  const screenNodeY = nodeY * scale.value + pan.value.y
   
   dragOffset.value = {
-    x: clientX - rect.left - rect.width / 2,
-    y: clientY - rect.top - rect.height / 2
+    x: client.x - screenNodeX,
+    y: client.y - screenNodeY
   }
   
   draggingNode.value = node
@@ -284,33 +681,37 @@ function startDrag(event, node) {
   
   document.addEventListener('mousemove', handleDragMove)
   document.addEventListener('mouseup', handleDragEnd)
-  document.addEventListener('touchmove', handleDragMove)
+  document.addEventListener('touchmove', handleDragMove, { passive: false })
   document.addEventListener('touchend', handleDragEnd)
 }
 
 function handleDragMove(event) {
   if (!isDragging.value || !draggingNode.value) return
   
-  const clientX = event.touches ? event.touches[0].clientX : event.clientX
-  const clientY = event.touches ? event.touches[0].clientY : event.clientY
+  if (event.cancelable) {
+    event.preventDefault()
+  }
   
-  const containerRect = graphContainer.value.getBoundingClientRect()
+  const client = getEventClient(event)
   
-  const newX = clientX - containerRect.left - dragOffset.value.x
-  const newY = clientY - containerRect.top - dragOffset.value.y
+  const screenX = client.x - dragOffset.value.x
+  const screenY = client.y - dragOffset.value.y
   
-  const node = store.nodes.find(n => n.id === draggingNode.value.id)
-  if (node) {
-    node.position_x = newX
-    node.position_y = newY
+  const canvasX = (screenX - pan.value.x) / scale.value
+  const canvasY = (screenY - pan.value.y) / scale.value
+  
+  const nodeId = draggingNode.value.id
+  nodePositions.value[nodeId] = {
+    x: canvasX,
+    y: canvasY
   }
 }
 
 async function handleDragEnd() {
   if (draggingNode.value) {
     await store.updateNodePosition(draggingNode.value.id, {
-      position_x: draggingNode.value.position_x,
-      position_y: draggingNode.value.position_y
+      position_x: nodePositions.value[draggingNode.value.id]?.x || draggingNode.value.position_x,
+      position_y: nodePositions.value[draggingNode.value.id]?.y || draggingNode.value.position_y
     })
   }
   
@@ -322,6 +723,124 @@ async function handleDragEnd() {
   document.removeEventListener('touchmove', handleDragMove)
   document.removeEventListener('touchend', handleDragEnd)
 }
+
+async function runForceLayout() {
+  if (isLayoutRunning.value || props.nodes.length === 0) return
+  
+  isLayoutRunning.value = true
+  
+  const nodes = [...props.nodes]
+  const relations = [...allRelations.value]
+  
+  const width = 800
+  const height = 600
+  const nodeRadius = 60
+  
+  const k = 200
+  
+  const forces = {}
+  const velocities = {}
+  
+  nodes.forEach((node, index) => {
+    if (!nodePositions.value[node.id]) {
+      nodePositions.value[node.id] = {
+        x: 100 + (index % 3) * 280,
+        y: 100 + Math.floor(index / 3) * 220
+      }
+    }
+    forces[node.id] = { x: 0, y: 0 }
+    velocities[node.id] = { x: 0, y: 0 }
+  })
+  
+  const iterations = 100
+  let iter = 0
+  
+  function step() {
+    if (iter >= iterations) {
+      isLayoutRunning.value = false
+      saveAllPositions()
+      return
+    }
+    
+    nodes.forEach(nodeA => {
+      forces[nodeA.id] = { x: 0, y: 0 }
+      
+      nodes.forEach(nodeB => {
+        if (nodeA.id !== nodeB.id) {
+          const dx = nodePositions.value[nodeB.id].x - nodePositions.value[nodeA.id].x
+          const dy = nodePositions.value[nodeB.id].y - nodePositions.value[nodeA.id].y
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1
+          
+          const repulsion = -(k * k) / dist
+          forces[nodeA.id].x += (dx / dist) * repulsion
+          forces[nodeA.id].y += (dy / dist) * repulsion
+        }
+      })
+    })
+    
+    relations.forEach(relation => {
+      const source = nodePositions.value[relation.source_id]
+      const target = nodePositions.value[relation.target_id]
+      
+      if (source && target) {
+        const dx = target.x - source.x
+        const dy = target.y - source.y
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1
+        
+        const attraction = (dist - 150) * 0.1
+        
+        forces[relation.source_id].x += (dx / dist) * attraction
+        forces[relation.source_id].y += (dy / dist) * attraction
+        forces[relation.target_id].x -= (dx / dist) * attraction
+        forces[relation.target_id].y -= (dy / dist) * attraction
+      }
+    })
+    
+    const centerX = width / 2
+    const centerY = height / 2
+    
+    nodes.forEach(node => {
+      const dx = centerX - nodePositions.value[node.id].x
+      const dy = centerY - nodePositions.value[node.id].y
+      forces[node.id].x += dx * 0.01
+      forces[node.id].y += dy * 0.01
+    })
+    
+    const damping = 0.9
+    
+    nodes.forEach(node => {
+      velocities[node.id].x = (velocities[node.id].x + forces[node.id].x) * damping
+      velocities[node.id].y = (velocities[node.id].y + forces[node.id].y) * damping
+      
+      nodePositions.value[node.id].x += velocities[node.id].x
+      nodePositions.value[node.id].y += velocities[node.id].y
+      
+      nodePositions.value[node.id].x = Math.max(nodeRadius, Math.min(width - nodeRadius, nodePositions.value[node.id].x))
+      nodePositions.value[node.id].y = Math.max(nodeRadius, Math.min(height - nodeRadius, nodePositions.value[node.id].y))
+    })
+    
+    iter++
+    
+    nextTick()
+    setTimeout(step, 16)
+  }
+  
+  step()
+}
+
+async function saveAllPositions() {
+  for (const node of props.nodes) {
+    if (nodePositions.value[node.id]) {
+      await store.updateNodePosition(node.id, nodePositions.value[node.id])
+    }
+  }
+}
+
+onMounted(() => {
+  props.nodes.forEach((node, index) => {
+    getNodePosition(node.id, index)
+  })
+})
 
 onUnmounted(() => {
   document.removeEventListener('mousemove', handleDragMove)
@@ -340,7 +859,19 @@ onUnmounted(() => {
   background-image: 
     radial-gradient(circle, #D1D5DB 1px, transparent 1px);
   background-size: 20px 20px;
-  overflow: auto;
+  overflow: hidden;
   position: relative;
+}
+
+.panning {
+  cursor: grabbing;
+}
+
+.relation-line {
+  cursor: pointer;
+}
+
+.relation-line:hover line {
+  opacity: 1;
 }
 </style>
