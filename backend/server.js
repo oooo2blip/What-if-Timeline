@@ -1353,6 +1353,368 @@ app.delete('/api/snapshots/:id', (req, res) => {
   }
 });
 
+app.put('/api/nodes/:id/style', (req, res) => {
+  const nodeId = req.params.id;
+  const { color, size } = req.body;
+
+  try {
+    const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+    if (!node) {
+      return res.status(404).json({ error: '节点不存在' });
+    }
+
+    const now = getTimestamp();
+    const updates = [];
+    const values = [];
+
+    if (color !== undefined) {
+      updates.push('color = ?');
+      values.push(color);
+    }
+    if (size !== undefined) {
+      updates.push('size = ?');
+      values.push(size);
+    }
+
+    if (updates.length > 0) {
+      updates.push('updated_at = ?');
+      values.push(now, nodeId);
+      db.prepare(`UPDATE nodes SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    }
+
+    const updatedNode = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+    updatedNode.tags = getTagsForEntity(nodeId, 'node_tags', 'node_id');
+    updatedNode.branches = getBranchesWithTags(nodeId, null);
+    res.json(updatedNode);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/nodes/batch-delete', (req, res) => {
+  const { nodeIds } = req.body;
+
+  if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length === 0) {
+    return res.status(400).json({ error: 'nodeIds 数组为必填项' });
+  }
+
+  try {
+    const placeholders = nodeIds.map(() => '?').join(',');
+    
+    const relationsToDelete = db.prepare(`
+      SELECT id FROM relations WHERE source_id IN (${placeholders}) OR target_id IN (${placeholders})
+    `).all(...nodeIds, ...nodeIds);
+
+    const relationIds = relationsToDelete.map(r => r.id);
+    if (relationIds.length > 0) {
+      const relPlaceholders = relationIds.map(() => '?').join(',');
+      db.prepare(`DELETE FROM relations WHERE id IN (${relPlaceholders})`).run(...relationIds);
+    }
+
+    const groupNodePlaceholders = nodeIds.map(() => '?').join(',');
+    db.prepare(`DELETE FROM group_nodes WHERE node_id IN (${groupNodePlaceholders})`).run(...nodeIds);
+
+    for (const nodeId of nodeIds) {
+      db.prepare('DELETE FROM node_tags WHERE node_id = ?').run(nodeId);
+      db.prepare('DELETE FROM branch_tags WHERE branch_id IN (SELECT id FROM branches WHERE node_id = ?)').run(nodeId);
+      db.prepare('DELETE FROM branches WHERE node_id = ?').run(nodeId);
+      db.prepare('DELETE FROM nodes WHERE id = ?').run(nodeId);
+    }
+
+    res.json({ message: '批量删除成功', deletedCount: nodeIds.length, deletedIds: nodeIds });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/nodes/batch-update-tags', (req, res) => {
+  const { nodeIds, tags } = req.body;
+
+  if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length === 0) {
+    return res.status(400).json({ error: 'nodeIds 数组为必填项' });
+  }
+
+  try {
+    for (const nodeId of nodeIds) {
+      db.prepare('DELETE FROM node_tags WHERE node_id = ?').run(nodeId);
+      
+      if (tags && tags.length > 0) {
+        for (const tagName of tags) {
+          let tag = db.prepare('SELECT * FROM tags WHERE name = ?').get(tagName);
+          if (!tag) {
+            const tagId = uuidv4();
+            db.prepare('INSERT INTO tags (id, name) VALUES (?, ?)').run(tagId, tagName);
+            tag = { id: tagId };
+          }
+          db.prepare('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)').run(nodeId, tag.id);
+        }
+      }
+    }
+
+    const updatedNodes = [];
+    for (const nodeId of nodeIds) {
+      const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+      if (node) {
+        node.tags = getTagsForEntity(nodeId, 'node_tags', 'node_id');
+        node.branches = getBranchesWithTags(nodeId, null);
+        updatedNodes.push(node);
+      }
+    }
+
+    res.json({ message: '批量更新标签成功', nodes: updatedNodes });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/relations/:id', (req, res) => {
+  const relationId = req.params.id;
+  const { type } = req.body;
+
+  try {
+    const relation = db.prepare('SELECT * FROM relations WHERE id = ?').get(relationId);
+    if (!relation) {
+      return res.status(404).json({ error: '关系不存在' });
+    }
+
+    const validTypes = ['cause', 'effect', 'compare'];
+    if (type !== undefined && !validTypes.includes(type)) {
+      return res.status(400).json({ error: 'type 必须是 cause、effect 或 compare' });
+    }
+
+    if (type !== undefined) {
+      db.prepare('UPDATE relations SET type = ? WHERE id = ?').run(type, relationId);
+    }
+
+    const updatedRelation = db.prepare('SELECT * FROM relations WHERE id = ?').get(relationId);
+    res.json(updatedRelation);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+function getGroupById(groupId) {
+  const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+  if (!group) return null;
+
+  const nodeIds = db.prepare(`
+    SELECT gn.node_id 
+    FROM group_nodes gn 
+    WHERE gn.group_id = ? 
+    ORDER BY gn.order_index
+  `).all(groupId);
+
+  group.node_ids = nodeIds.map(n => n.node_id);
+
+  group.nodes = nodeIds.map(n => {
+    const node = db.prepare('SELECT id, title, date, position_x, position_y, color, size FROM nodes WHERE id = ?').get(n.node_id);
+    if (node) {
+      node.tags = getTagsForEntity(node.id, 'node_tags', 'node_id');
+    }
+    return node;
+  }).filter(n => n);
+
+  return group;
+}
+
+app.get('/api/groups', (req, res) => {
+  try {
+    const groups = db.prepare('SELECT * FROM groups ORDER BY created_at').all();
+    
+    for (const group of groups) {
+      const nodeIds = db.prepare(`
+        SELECT gn.node_id 
+        FROM group_nodes gn 
+        WHERE gn.group_id = ? 
+        ORDER BY gn.order_index
+      `).all(group.id);
+      group.node_ids = nodeIds.map(n => n.node_id);
+    }
+    
+    res.json(groups);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/groups/:id', (req, res) => {
+  try {
+    const group = getGroupById(req.params.id);
+    if (!group) {
+      return res.status(404).json({ error: '分组不存在' });
+    }
+    res.json(group);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/groups', (req, res) => {
+  const { name, color, node_ids = [] } = req.body;
+
+  if (!name) {
+    return res.status(400).json({ error: '分组名称为必填项' });
+  }
+
+  try {
+    const id = uuidv4();
+    const now = getTimestamp();
+
+    db.prepare(`
+      INSERT INTO groups (id, name, color, is_collapsed, created_at, updated_at)
+      VALUES (?, ?, ?, 0, ?, ?)
+    `).run(id, name, color || '#8B5CF6', now, now);
+
+    for (let i = 0; i < node_ids.length; i++) {
+      const gnId = uuidv4();
+      db.prepare(`
+        INSERT INTO group_nodes (id, group_id, node_id, order_index)
+        VALUES (?, ?, ?, ?)
+      `).run(gnId, id, node_ids[i], i);
+    }
+
+    const newGroup = getGroupById(id);
+    res.status(201).json(newGroup);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/groups/:id', (req, res) => {
+  const groupId = req.params.id;
+  const { name, color, is_collapsed, node_ids } = req.body;
+
+  try {
+    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+    if (!group) {
+      return res.status(404).json({ error: '分组不存在' });
+    }
+
+    const now = getTimestamp();
+    const updates = [];
+    const values = [];
+
+    if (name !== undefined) {
+      updates.push('name = ?');
+      values.push(name);
+    }
+    if (color !== undefined) {
+      updates.push('color = ?');
+      values.push(color);
+    }
+    if (is_collapsed !== undefined) {
+      updates.push('is_collapsed = ?');
+      values.push(is_collapsed ? 1 : 0);
+    }
+
+    if (updates.length > 0) {
+      updates.push('updated_at = ?');
+      values.push(now, groupId);
+      db.prepare(`UPDATE groups SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    }
+
+    if (node_ids !== undefined) {
+      db.prepare('DELETE FROM group_nodes WHERE group_id = ?').run(groupId);
+      
+      for (let i = 0; i < node_ids.length; i++) {
+        const gnId = uuidv4();
+        db.prepare(`
+          INSERT INTO group_nodes (id, group_id, node_id, order_index)
+          VALUES (?, ?, ?, ?)
+        `).run(gnId, groupId, node_ids[i], i);
+      }
+    }
+
+    const updatedGroup = getGroupById(groupId);
+    res.json(updatedGroup);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/groups/:id', (req, res) => {
+  const groupId = req.params.id;
+
+  try {
+    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+    if (!group) {
+      return res.status(404).json({ error: '分组不存在' });
+    }
+
+    db.prepare('DELETE FROM group_nodes WHERE group_id = ?').run(groupId);
+    db.prepare('DELETE FROM groups WHERE id = ?').run(groupId);
+
+    res.json({ message: '分组已删除', id: groupId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/groups/:id/add-nodes', (req, res) => {
+  const groupId = req.params.id;
+  const { node_ids } = req.body;
+
+  if (!node_ids || !Array.isArray(node_ids) || node_ids.length === 0) {
+    return res.status(400).json({ error: 'node_ids 数组为必填项' });
+  }
+
+  try {
+    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+    if (!group) {
+      return res.status(404).json({ error: '分组不存在' });
+    }
+
+    const maxOrderResult = db.prepare(`
+      SELECT MAX(order_index) as max_index FROM group_nodes WHERE group_id = ?
+    `).get(groupId);
+    let nextOrder = (maxOrderResult.max_index || 0) + 1;
+
+    for (const nodeId of node_ids) {
+      const existing = db.prepare(`
+        SELECT id FROM group_nodes WHERE group_id = ? AND node_id = ?
+      `).get(groupId, nodeId);
+      
+      if (!existing) {
+        const gnId = uuidv4();
+        db.prepare(`
+          INSERT INTO group_nodes (id, group_id, node_id, order_index)
+          VALUES (?, ?, ?, ?)
+        `).run(gnId, groupId, nodeId, nextOrder);
+        nextOrder++;
+      }
+    }
+
+    const updatedGroup = getGroupById(groupId);
+    res.json(updatedGroup);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/groups/:id/remove-nodes', (req, res) => {
+  const groupId = req.params.id;
+  const { node_ids } = req.body;
+
+  if (!node_ids || !Array.isArray(node_ids) || node_ids.length === 0) {
+    return res.status(400).json({ error: 'node_ids 数组为必填项' });
+  }
+
+  try {
+    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+    if (!group) {
+      return res.status(404).json({ error: '分组不存在' });
+    }
+
+    const placeholders = node_ids.map(() => '?').join(',');
+    db.prepare(`DELETE FROM group_nodes WHERE group_id = ? AND node_id IN (${placeholders})`).run(groupId, ...node_ids);
+
+    const updatedGroup = getGroupById(groupId);
+    res.json(updatedGroup);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 async function startServer() {
   try {
     await db.init();

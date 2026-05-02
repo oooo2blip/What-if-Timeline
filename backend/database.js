@@ -121,11 +121,37 @@ function createTables() {
     db.run(`ALTER TABLE nodes ADD COLUMN position_y REAL DEFAULT 0`);
   }
 
+  const hasColor = nodesTable.length > 0 && 
+    nodesTable[0].values.some(col => col[1] === 'color');
+  if (!hasColor) {
+    db.run(`ALTER TABLE nodes ADD COLUMN color TEXT DEFAULT '#3B82F6'`);
+    db.run(`ALTER TABLE nodes ADD COLUMN size INTEGER DEFAULT 1`);
+  }
+
   const hasCollapsed = branchesTable.length > 0 && 
     branchesTable[0].values.some(col => col[1] === 'is_collapsed');
   if (!hasCollapsed) {
     db.run(`ALTER TABLE branches ADD COLUMN is_collapsed INTEGER DEFAULT 0`);
   }
+
+  db.run(`CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    color TEXT DEFAULT '#8B5CF6',
+    is_collapsed INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS group_nodes (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    order_index INTEGER DEFAULT 0,
+    FOREIGN KEY (group_id) REFERENCES groups (id),
+    FOREIGN KEY (node_id) REFERENCES nodes (id),
+    UNIQUE (group_id, node_id)
+  )`);
 }
 
 function getTimestamp() {
