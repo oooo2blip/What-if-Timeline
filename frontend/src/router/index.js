@@ -30,6 +30,11 @@ const routes = [
     })
   },
   {
+    path: '/compare/:path1Id/:path2Id',
+    name: 'compare-paths',
+    component: CompareView
+  },
+  {
     path: '/search',
     name: 'search',
     component: SearchView,

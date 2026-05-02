@@ -4,7 +4,7 @@
       <h1 class="text-2xl font-bold text-gray-900">对比模式</h1>
       <button 
         v-if="leftSelected && rightSelected"
-        @click="performDiff"
+        @click="performComparison"
         class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition-colors"
       >
         对比差异
@@ -25,6 +25,7 @@
               <option value="">请选择</option>
               <option value="node">节点</option>
               <option value="branch">分支</option>
+              <option value="path">路径</option>
             </select>
           </label>
           
@@ -76,6 +77,21 @@
             </label>
           </div>
           
+          <div v-else-if="leftSelection.type === 'path'">
+            <label class="block">
+              <span class="text-sm font-medium text-gray-700">选择路径</span>
+              <select 
+                v-model="leftSelection.pathId"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              >
+                <option value="">请选择路径</option>
+                <option v-for="path in store.paths" :key="path.id" :value="path.id">
+                  {{ path.name }} ({{ path.branches?.length || 0 }} 个分支)
+                </option>
+              </select>
+            </label>
+          </div>
+          
           <button 
             v-if="canSelectLeft"
             @click="selectLeft"
@@ -89,9 +105,9 @@
           <div class="flex justify-between items-start">
             <div>
               <span class="inline-block px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded mb-2">
-                {{ leftSelected.type === 'node' ? '节点' : '分支' }}
+                {{ leftTypeLabel }}
               </span>
-              <h4 class="font-medium text-gray-900">{{ leftContent?.title }}</h4>
+              <h4 class="font-medium text-gray-900">{{ leftContent?.title || leftContent?.name }}</h4>
             </div>
             <button 
               @click="clearLeft"
@@ -103,20 +119,91 @@
             </button>
           </div>
           
-          <div class="flex flex-wrap gap-2">
-            <span 
-              v-for="tag in leftContent?.tags" 
-              :key="tag.id"
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800"
-            >
-              {{ tag.name }}
-            </span>
+          <div v-if="leftSelected.type === 'path'" class="space-y-2">
+            <p class="text-sm text-gray-500">{{ leftContent?.description || '暂无描述' }}</p>
+            <div class="flex flex-wrap gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+                {{ leftContent?.branches?.length || 0 }} 个分支
+              </span>
+              <span v-if="pathComparison?.path1" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+                {{ pathComparison?.path1?.nodeCount || 0 }} 个节点
+              </span>
+              <span v-if="pathComparison?.path1" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+                {{ pathComparison?.path1?.keyNodeCount || 0 }} 个关键节点
+              </span>
+            </div>
+            
+            <div v-if="pathComparison?.path1" class="space-y-2 mt-4 p-3 bg-gray-50 rounded-lg">
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均满意度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getRatingColor(pathComparison.path1.avgSatisfaction)"
+                >
+                  {{ formatRating(pathComparison.path1.avgSatisfaction) }}
+                </span>
+              </div>
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均后悔度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getRegretColor(pathComparison.path1.avgRegret)"
+                >
+                  {{ formatRating(pathComparison.path1.avgRegret) }}
+                </span>
+              </div>
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均难度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getDifficultyColor(pathComparison.path1.avgDifficulty)"
+                >
+                  {{ formatRating(pathComparison.path1.avgDifficulty) }}
+                </span>
+              </div>
+            </div>
           </div>
           
-          <div class="border-t pt-4">
-            <p class="text-gray-700 whitespace-pre-wrap">
-              {{ leftContent?.content || '暂无内容' }}
-            </p>
+          <div v-else>
+            <div class="flex flex-wrap gap-2">
+              <span 
+                v-for="tag in leftContent?.tags" 
+                :key="tag.id"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800"
+              >
+                {{ tag.name }}
+              </span>
+            </div>
+            
+            <div v-if="hasAnyRating(leftContent)" class="flex flex-wrap gap-2 mt-3">
+              <span 
+                v-if="leftContent?.satisfaction !== null && leftContent?.satisfaction !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="leftContent.satisfaction >= 7 ? 'bg-green-100 text-green-800' : leftContent.satisfaction >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'"
+              >
+                满意度: {{ leftContent.satisfaction }}
+              </span>
+              <span 
+                v-if="leftContent?.regret !== null && leftContent?.regret !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="leftContent.regret >= 7 ? 'bg-red-100 text-red-800' : leftContent.regret >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                后悔度: {{ leftContent.regret }}
+              </span>
+              <span 
+                v-if="leftContent?.difficulty !== null && leftContent?.difficulty !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="leftContent.difficulty >= 7 ? 'bg-orange-100 text-orange-800' : leftContent.difficulty >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                难度: {{ leftContent.difficulty }}
+              </span>
+            </div>
+            
+            <div class="border-t pt-4">
+              <p class="text-gray-700 whitespace-pre-wrap">
+                {{ leftContent?.content || '暂无内容' }}
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -134,6 +221,7 @@
               <option value="">请选择</option>
               <option value="node">节点</option>
               <option value="branch">分支</option>
+              <option value="path">路径</option>
             </select>
           </label>
           
@@ -185,6 +273,21 @@
             </label>
           </div>
           
+          <div v-else-if="rightSelection.type === 'path'">
+            <label class="block">
+              <span class="text-sm font-medium text-gray-700">选择路径</span>
+              <select 
+                v-model="rightSelection.pathId"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              >
+                <option value="">请选择路径</option>
+                <option v-for="path in store.paths" :key="path.id" :value="path.id">
+                  {{ path.name }} ({{ path.branches?.length || 0 }} 个分支)
+                </option>
+              </select>
+            </label>
+          </div>
+          
           <button 
             v-if="canSelectRight"
             @click="selectRight"
@@ -198,9 +301,9 @@
           <div class="flex justify-between items-start">
             <div>
               <span class="inline-block px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded mb-2">
-                {{ rightSelected.type === 'node' ? '节点' : '分支' }}
+                {{ rightTypeLabel }}
               </span>
-              <h4 class="font-medium text-gray-900">{{ rightContent?.title }}</h4>
+              <h4 class="font-medium text-gray-900">{{ rightContent?.title || rightContent?.name }}</h4>
             </div>
             <button 
               @click="clearRight"
@@ -212,26 +315,181 @@
             </button>
           </div>
           
-          <div class="flex flex-wrap gap-2">
-            <span 
-              v-for="tag in rightContent?.tags" 
-              :key="tag.id"
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800"
-            >
-              {{ tag.name }}
-            </span>
+          <div v-if="rightSelected.type === 'path'" class="space-y-2">
+            <p class="text-sm text-gray-500">{{ rightContent?.description || '暂无描述' }}</p>
+            <div class="flex flex-wrap gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+                {{ rightContent?.branches?.length || 0 }} 个分支
+              </span>
+              <span v-if="pathComparison?.path2" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+                {{ pathComparison?.path2?.nodeCount || 0 }} 个节点
+              </span>
+              <span v-if="pathComparison?.path2" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+                {{ pathComparison?.path2?.keyNodeCount || 0 }} 个关键节点
+              </span>
+            </div>
+            
+            <div v-if="pathComparison?.path2" class="space-y-2 mt-4 p-3 bg-gray-50 rounded-lg">
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均满意度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getRatingColor(pathComparison.path2.avgSatisfaction)"
+                >
+                  {{ formatRating(pathComparison.path2.avgSatisfaction) }}
+                </span>
+              </div>
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均后悔度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getRegretColor(pathComparison.path2.avgRegret)"
+                >
+                  {{ formatRating(pathComparison.path2.avgRegret) }}
+                </span>
+              </div>
+              <div class="flex justify-between items-center">
+                <span class="text-sm text-gray-600">平均难度</span>
+                <span 
+                  class="text-sm font-medium"
+                  :class="getDifficultyColor(pathComparison.path2.avgDifficulty)"
+                >
+                  {{ formatRating(pathComparison.path2.avgDifficulty) }}
+                </span>
+              </div>
+            </div>
           </div>
           
-          <div class="border-t pt-4">
-            <p class="text-gray-700 whitespace-pre-wrap">
-              {{ rightContent?.content || '暂无内容' }}
-            </p>
+          <div v-else>
+            <div class="flex flex-wrap gap-2">
+              <span 
+                v-for="tag in rightContent?.tags" 
+                :key="tag.id"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800"
+              >
+                {{ tag.name }}
+              </span>
+            </div>
+            
+            <div v-if="hasAnyRating(rightContent)" class="flex flex-wrap gap-2 mt-3">
+              <span 
+                v-if="rightContent?.satisfaction !== null && rightContent?.satisfaction !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="rightContent.satisfaction >= 7 ? 'bg-green-100 text-green-800' : rightContent.satisfaction >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'"
+              >
+                满意度: {{ rightContent.satisfaction }}
+              </span>
+              <span 
+                v-if="rightContent?.regret !== null && rightContent?.regret !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="rightContent.regret >= 7 ? 'bg-red-100 text-red-800' : rightContent.regret >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                后悔度: {{ rightContent.regret }}
+              </span>
+              <span 
+                v-if="rightContent?.difficulty !== null && rightContent?.difficulty !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="rightContent.difficulty >= 7 ? 'bg-orange-100 text-orange-800' : rightContent.difficulty >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                难度: {{ rightContent.difficulty }}
+              </span>
+            </div>
+            
+            <div class="border-t pt-4">
+              <p class="text-gray-700 whitespace-pre-wrap">
+                {{ rightContent?.content || '暂无内容' }}
+              </p>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div v-if="diffResult" class="bg-white rounded-lg shadow p-6">
+    <div v-if="pathComparison" class="bg-white rounded-lg shadow p-6">
+      <h3 class="text-lg font-medium text-gray-900 mb-4">路径对比结果</h3>
+      
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="space-y-3">
+          <h4 class="font-medium text-gray-700">统计差异</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between">
+              <span class="text-gray-600">分支数量</span>
+              <span class="font-medium">
+                <span class="text-blue-600">{{ pathComparison.path1.branchCount }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span class="text-green-600">{{ pathComparison.path2.branchCount }}</span>
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-600">节点数量</span>
+              <span class="font-medium">
+                <span class="text-blue-600">{{ pathComparison.path1.nodeCount }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span class="text-green-600">{{ pathComparison.path2.nodeCount }}</span>
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-600">关键节点数量</span>
+              <span class="font-medium">
+                <span class="text-blue-600">{{ pathComparison.path1.keyNodeCount }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span class="text-green-600">{{ pathComparison.path2.keyNodeCount }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+        
+        <div class="space-y-3">
+          <h4 class="font-medium text-gray-700">评分差异</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between">
+              <span class="text-gray-600">平均满意度</span>
+              <span class="font-medium">
+                <span :class="getRatingColor(pathComparison.path1.avgSatisfaction)">{{ formatRating(pathComparison.path1.avgSatisfaction) }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span :class="getRatingColor(pathComparison.path2.avgSatisfaction)">{{ formatRating(pathComparison.path2.avgSatisfaction) }}</span>
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-600">平均后悔度</span>
+              <span class="font-medium">
+                <span :class="getRegretColor(pathComparison.path1.avgRegret)">{{ formatRating(pathComparison.path1.avgRegret) }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span :class="getRegretColor(pathComparison.path2.avgRegret)">{{ formatRating(pathComparison.path2.avgRegret) }}</span>
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-600">平均难度</span>
+              <span class="font-medium">
+                <span :class="getDifficultyColor(pathComparison.path1.avgDifficulty)">{{ formatRating(pathComparison.path1.avgDifficulty) }}</span>
+                <span class="text-gray-400 mx-1">vs</span>
+                <span :class="getDifficultyColor(pathComparison.path2.avgDifficulty)">{{ formatRating(pathComparison.path2.avgDifficulty) }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+        
+        <div class="space-y-3">
+          <h4 class="font-medium text-gray-700">分支差异</h4>
+          <div class="space-y-2">
+            <div>
+              <span class="text-xs font-medium text-purple-600">共同分支</span>
+              <p class="text-sm text-gray-600">{{ pathComparison.differences.commonBranches.length }} 个</p>
+            </div>
+            <div>
+              <span class="text-xs font-medium text-blue-600">仅左侧有</span>
+              <p class="text-sm text-gray-600">{{ pathComparison.differences.uniqueToPath1.length }} 个</p>
+            </div>
+            <div>
+              <span class="text-xs font-medium text-green-600">仅右侧有</span>
+              <p class="text-sm text-gray-600">{{ pathComparison.differences.uniqueToPath2.length }} 个</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="diffResult && leftSelected.type !== 'path'" class="bg-white rounded-lg shadow p-6">
       <h3 class="text-lg font-medium text-gray-900 mb-4">差异对比</h3>
       
       <div class="space-y-4">
@@ -301,26 +559,29 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useTimelineStore } from '../stores/timelineStore'
-import { nodesApi, branchesApi } from '../api'
+import { nodesApi, branchesApi, pathsApi } from '../api'
 import * as Diff from 'diff'
 
 const route = useRoute()
+const router = useRouter()
 const store = useTimelineStore()
 
 const leftSelection = ref({
   type: '',
   id: '',
   nodeId: '',
-  branchId: ''
+  branchId: '',
+  pathId: ''
 })
 
 const rightSelection = ref({
   type: '',
   id: '',
   nodeId: '',
-  branchId: ''
+  branchId: '',
+  pathId: ''
 })
 
 const leftSelected = ref(null)
@@ -328,12 +589,27 @@ const rightSelected = ref(null)
 const leftContent = ref(null)
 const rightContent = ref(null)
 const diffResult = ref(null)
+const pathComparison = ref(null)
+
+const leftTypeLabel = computed(() => {
+  if (!leftSelected.value) return ''
+  const labels = { node: '节点', branch: '分支', path: '路径' }
+  return labels[leftSelected.value.type] || ''
+})
+
+const rightTypeLabel = computed(() => {
+  if (!rightSelected.value) return ''
+  const labels = { node: '节点', branch: '分支', path: '路径' }
+  return labels[rightSelected.value.type] || ''
+})
 
 const canSelectLeft = computed(() => {
   if (leftSelection.value.type === 'node') {
     return leftSelection.value.id !== ''
   } else if (leftSelection.value.type === 'branch') {
     return leftSelection.value.branchId !== ''
+  } else if (leftSelection.value.type === 'path') {
+    return leftSelection.value.pathId !== ''
   }
   return false
 })
@@ -343,6 +619,8 @@ const canSelectRight = computed(() => {
     return rightSelection.value.id !== ''
   } else if (rightSelection.value.type === 'branch') {
     return rightSelection.value.branchId !== ''
+  } else if (rightSelection.value.type === 'path') {
+    return rightSelection.value.pathId !== ''
   }
   return false
 })
@@ -371,18 +649,25 @@ async function selectLeft() {
   let id
   if (type === 'node') {
     id = leftSelection.value.id
-  } else {
+  } else if (type === 'branch') {
     id = leftSelection.value.branchId
+  } else {
+    id = leftSelection.value.pathId
   }
   
   leftSelected.value = { type, id }
+  pathComparison.value = null
+  diffResult.value = null
   
   try {
     if (type === 'node') {
       const response = await nodesApi.getById(id)
       leftContent.value = response.data
-    } else {
+    } else if (type === 'branch') {
       const response = await branchesApi.getById(id)
+      leftContent.value = response.data
+    } else {
+      const response = await pathsApi.getById(id)
       leftContent.value = response.data
     }
   } catch (err) {
@@ -395,18 +680,25 @@ async function selectRight() {
   let id
   if (type === 'node') {
     id = rightSelection.value.id
-  } else {
+  } else if (type === 'branch') {
     id = rightSelection.value.branchId
+  } else {
+    id = rightSelection.value.pathId
   }
   
   rightSelected.value = { type, id }
+  pathComparison.value = null
+  diffResult.value = null
   
   try {
     if (type === 'node') {
       const response = await nodesApi.getById(id)
       rightContent.value = response.data
-    } else {
+    } else if (type === 'branch') {
       const response = await branchesApi.getById(id)
+      rightContent.value = response.data
+    } else {
+      const response = await pathsApi.getById(id)
       rightContent.value = response.data
     }
   } catch (err) {
@@ -417,15 +709,32 @@ async function selectRight() {
 function clearLeft() {
   leftSelected.value = null
   leftContent.value = null
-  leftSelection.value = { type: '', id: '', nodeId: '', branchId: '' }
+  leftSelection.value = { type: '', id: '', nodeId: '', branchId: '', pathId: '' }
   diffResult.value = null
+  pathComparison.value = null
 }
 
 function clearRight() {
   rightSelected.value = null
   rightContent.value = null
-  rightSelection.value = { type: '', id: '', nodeId: '', branchId: '' }
+  rightSelection.value = { type: '', id: '', nodeId: '', branchId: '', pathId: '' }
   diffResult.value = null
+  pathComparison.value = null
+}
+
+async function performComparison() {
+  if (!leftSelected.value || !rightSelected.value) return
+  
+  if (leftSelected.value.type === 'path' && rightSelected.value.type === 'path') {
+    try {
+      const response = await pathsApi.compare(leftSelected.value.id, rightSelected.value.id)
+      pathComparison.value = response.data
+    } catch (err) {
+      console.error('路径对比失败:', err)
+    }
+  } else {
+    performDiff()
+  }
 }
 
 function performDiff() {
@@ -479,8 +788,59 @@ function escapeHtml(text) {
   return div.innerHTML
 }
 
+function hasAnyRating(branch) {
+  if (!branch) return false
+  return (branch.satisfaction !== null && branch.satisfaction !== undefined) ||
+         (branch.regret !== null && branch.regret !== undefined) ||
+         (branch.difficulty !== null && branch.difficulty !== undefined)
+}
+
+function formatRating(value) {
+  if (value === null || value === undefined) return '未评分'
+  return value.toFixed(1)
+}
+
+function getRatingColor(value) {
+  if (value === null || value === undefined) return 'text-gray-400'
+  if (value >= 7) return 'text-green-600'
+  if (value >= 4) return 'text-yellow-600'
+  return 'text-red-600'
+}
+
+function getRegretColor(value) {
+  if (value === null || value === undefined) return 'text-gray-400'
+  if (value >= 7) return 'text-red-600'
+  if (value >= 4) return 'text-yellow-600'
+  return 'text-green-600'
+}
+
+function getDifficultyColor(value) {
+  if (value === null || value === undefined) return 'text-gray-400'
+  if (value >= 7) return 'text-orange-600'
+  if (value >= 4) return 'text-yellow-600'
+  return 'text-green-600'
+}
+
 onMounted(async () => {
   await store.fetchNodes()
+  await store.fetchPaths()
+  
+  const pathMatch = route.path.match(/\/compare\/([^/]+)\/([^/]+)/)
+  if (pathMatch) {
+    const path1Id = pathMatch[1]
+    const path2Id = pathMatch[2]
+    
+    leftSelection.value.type = 'path'
+    leftSelection.value.pathId = path1Id
+    await selectLeft()
+    
+    rightSelection.value.type = 'path'
+    rightSelection.value.pathId = path2Id
+    await selectRight()
+    
+    await performComparison()
+    return
+  }
   
   if (route.query.leftType && route.query.leftId) {
     leftSelection.value.type = route.query.leftType

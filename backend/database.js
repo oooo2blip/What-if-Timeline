@@ -28,6 +28,7 @@ function createTables() {
     title TEXT NOT NULL,
     content TEXT,
     date TEXT NOT NULL,
+    is_key_node INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`);
@@ -38,6 +39,9 @@ function createTables() {
     parent_branch_id TEXT,
     title TEXT NOT NULL,
     content TEXT,
+    satisfaction INTEGER,
+    regret INTEGER,
+    difficulty INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (node_id) REFERENCES nodes (id),
@@ -64,6 +68,23 @@ function createTables() {
     PRIMARY KEY (branch_id, tag_id),
     FOREIGN KEY (branch_id) REFERENCES branches (id),
     FOREIGN KEY (tag_id) REFERENCES tags (id)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS paths (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS path_branches (
+    id TEXT PRIMARY KEY,
+    path_id TEXT NOT NULL,
+    branch_id TEXT NOT NULL,
+    order_index INTEGER NOT NULL,
+    FOREIGN KEY (path_id) REFERENCES paths (id),
+    FOREIGN KEY (branch_id) REFERENCES branches (id)
   )`);
 }
 
