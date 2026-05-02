@@ -133,7 +133,13 @@
         v-for="relation in allRelations" 
         :key="relation.id"
         class="relation-line"
-        :class="{ 'hovered': hoveredRelation?.id === relation.id }"
+        :class="{ 
+          'relation-hovered': hoveredRelation?.id === relation.id,
+          'relation-selected': selectedRelation?.id === relation.id 
+        }"
+        @mouseenter="hoverRelation(relation)"
+        @mouseleave="unhoverRelation"
+        @click="showRelationDetail(relation)"
       >
         <line 
           :x1="getNodeX(relation.source_id)" 
@@ -141,10 +147,11 @@
           :x2="getNodeX(relation.target_id)" 
           :y2="getNodeY(relation.target_id)"
           :stroke="getRelationColor(relation.type)"
-          stroke-width="3"
+          :stroke-width="hoveredRelation?.id === relation.id ? 5 : 3"
           :marker-end="`url(#arrow-${relation.type})`"
           :opacity="hoveredRelation?.id === relation.id ? 1 : 0.6"
-          class="pointer-events-none"
+          class="transition-all duration-200"
+          style="pointer-events: stroke;"
         />
         <line 
           :x1="getNodeX(relation.source_id)" 
@@ -152,12 +159,8 @@
           :x2="getNodeX(relation.target_id)" 
           :y2="getNodeY(relation.target_id)"
           stroke="transparent"
-          stroke-width="15"
-          class="cursor-pointer"
-          style="pointer-events: stroke;"
-          @mouseenter="hoverRelation(relation)"
-          @mouseleave="unhoverRelation"
-          @click="showRelationDetail(relation)"
+          stroke-width="20"
+          style="pointer-events: stroke; cursor: pointer;"
         />
       </g>
     </svg>
@@ -871,7 +874,11 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.relation-line:hover line {
-  opacity: 1;
+.relation-hovered line {
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.3));
+}
+
+.relation-selected line {
+  filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.6));
 }
 </style>

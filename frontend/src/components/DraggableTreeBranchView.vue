@@ -4,7 +4,6 @@
     :class="{
       'dragging': store.draggedBranch?.id === branch.id,
       'drag-over': store.dragOverBranch?.id === branch.id && store.draggedBranch?.id !== branch.id,
-      'drag-over-as-child': dragOverType === 'child' && store.draggedBranch?.id !== branch.id
     }"
     draggable="true"
     @dragstart="handleDragStart"
@@ -14,6 +13,16 @@
     @drop="handleDrop"
   >
     <div class="relative">
+      <div 
+        v-if="store.dragOverBranch?.id === branch.id && store.draggedBranch?.id !== branch.id && dragPosition === 'before'"
+        class="absolute left-0 right-0 top-0 h-0.5 bg-blue-500 z-10"
+      >
+        <div class="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 w-0 h-0 border-l-[6px] border-l-blue-500 border-y-[6px] border-y-transparent"></div>
+        <div class="absolute left-8 -top-6 bg-blue-500 text-white text-xs px-2 py-0.5 rounded whitespace-nowrap">
+          插入到 "{{ branch.title }}" 之前
+        </div>
+      </div>
+
       <svg 
         v-for="(line, index) in ancestorLines"
         :key="`line-${index}`"
@@ -68,9 +77,17 @@
                 ? 'bg-purple-50 border-purple-200 shadow-sm' 
                 : 'bg-white border-gray-200 hover:border-gray-300',
               store.draggedBranch?.id === branch.id ? 'opacity-50' : '',
-              store.dragOverBranch?.id === branch.id && dragOverType === 'child' ? 'border-blue-400 bg-blue-50' : ''
+              store.dragOverBranch?.id === branch.id && dragPosition === 'child' ? 'border-blue-400 bg-blue-50 shadow-md' : '',
+              store.dragOverBranch?.id === branch.id && dragPosition !== 'child' && store.draggedBranch?.id !== branch.id ? 'border-blue-300 bg-blue-50' : ''
             ]"
           >
+            <div 
+              v-if="store.dragOverBranch?.id === branch.id && dragPosition === 'child' && store.draggedBranch?.id !== branch.id"
+              class="absolute -top-1 -right-1 bg-blue-500 text-white text-xs px-1.5 py-0.5 rounded z-10"
+            >
+              作为子节点
+            </div>
+
             <div class="flex justify-between items-start">
               <div class="flex-1 min-w-0">
                 <div class="flex items-center space-x-2">
@@ -222,9 +239,26 @@
           </div>
           
           <div 
-            v-if="store.dragOverBranch?.id === branch.id && store.draggedBranch?.id !== branch.id && dragOverType === 'sibling'"
-            class="h-1 bg-blue-500 rounded mx-2 mt-1"
-          ></div>
+            v-if="store.dragOverBranch?.id === branch.id && dragPosition === 'after' && store.draggedBranch?.id !== branch.id"
+            class="h-0.5 bg-blue-500 rounded mx-2 mt-1 relative"
+          >
+            <div class="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 w-0 h-0 border-l-[6px] border-l-blue-500 border-y-[6px] border-y-transparent"></div>
+            <div class="absolute left-8 -bottom-6 bg-blue-500 text-white text-xs px-2 py-0.5 rounded whitespace-nowrap">
+              插入到 "{{ branch.title }}" 之后
+            </div>
+          </div>
+
+          <div 
+            v-if="store.dragOverBranch?.id === branch.id && dragPosition === 'child' && store.draggedBranch?.id !== branch.id"
+            class="ml-6 mt-2 border-2 border-dashed border-blue-300 rounded-lg p-3 bg-blue-50 text-center"
+          >
+            <div class="text-sm text-blue-600">
+              <svg class="w-5 h-5 mx-auto mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+              </svg>
+              释放鼠标添加为 "{{ branch.title }}" 的子分支
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -294,11 +328,13 @@ const emit = defineEmits([
   'delete',
   'select-for-compare',
   'open-rating-modal',
-  'toggle-branch-in-path'
+  'toggle-branch-in-path',
+  'drag-success',
+  'drag-failed'
 ])
 
 const expanded = computed(() => !store.isBranchCollapsed(props.branch.id))
-const dragOverType = ref('sibling')
+const dragPosition = ref(null)
 
 const childAncestorLines = computed(() => {
   return [...props.ancestorLines, !props.isLast]
@@ -335,25 +371,51 @@ function handleDragStart(event) {
 
 function handleDragEnd() {
   store.clearDragState()
-  dragOverType.value = 'sibling'
+  dragPosition.value = null
 }
 
 function handleDragOver(event) {
   event.preventDefault()
   event.dataTransfer.dropEffect = 'move'
   
+  const draggedData = event.dataTransfer.getData('text/plain')
+  if (draggedData) {
+    try {
+      const data = JSON.parse(draggedData)
+      if (data.id === props.branch.id) {
+        return
+      }
+    } catch (e) {}
+  }
+  
   const rect = event.currentTarget.getBoundingClientRect()
   const y = event.clientY - rect.top
   const height = rect.height
   
-  if (props.branch.children && props.branch.children.length > 0) {
-    if (y > height * 0.75) {
-      dragOverType.value = 'child'
+  if (height < 60) {
+    if (y < height * 0.33) {
+      dragPosition.value = 'before'
+    } else if (y > height * 0.67) {
+      dragPosition.value = 'after'
     } else {
-      dragOverType.value = 'sibling'
+      dragPosition.value = 'child'
     }
   } else {
-    dragOverType.value = 'sibling'
+    if (props.branch.children && props.branch.children.length > 0) {
+      if (y > height * 0.7) {
+        dragPosition.value = 'child'
+      } else if (y < height * 0.3) {
+        dragPosition.value = 'before'
+      } else {
+        dragPosition.value = 'after'
+      }
+    } else {
+      if (y < height * 0.5) {
+        dragPosition.value = 'before'
+      } else {
+        dragPosition.value = 'after'
+      }
+    }
   }
   
   store.setDragOverBranch(props.branch)
@@ -362,7 +424,7 @@ function handleDragOver(event) {
 function handleDragLeave() {
   if (store.dragOverBranch?.id === props.branch.id) {
     store.setDragOverBranch(null)
-    dragOverType.value = 'sibling'
+    dragPosition.value = null
   }
 }
 
@@ -373,32 +435,76 @@ async function handleDrop(event) {
     const data = JSON.parse(event.dataTransfer.getData('text/plain'))
     const draggedBranchId = data.id
     const draggedNodeId = data.node_id
+    const draggedParentId = data.parent_branch_id
     const targetNodeId = props.branch.node_id
     
     if (draggedBranchId === props.branch.id) {
       store.clearDragState()
+      dragPosition.value = null
       return
     }
     
-    if (dragOverType.value === 'child') {
-      await store.reorderBranch(draggedBranchId, 0, props.branch.id, targetNodeId)
-    } else {
-      await store.reorderBranch(draggedBranchId, 0, null, targetNodeId)
+    if (dragPosition.value === 'before') {
+      const siblings = getSiblings(props.branch.parent_branch_id, targetNodeId)
+      const targetIndex = siblings.findIndex(b => b.id === props.branch.id)
+      
+      const isMovingToDifferentParent = draggedParentId !== props.branch.parent_branch_id
+      const isMovingToDifferentNode = draggedNodeId !== targetNodeId
+      
+      if (isMovingToDifferentNode) {
+        await store.reorderBranch(draggedBranchId, targetIndex, props.branch.parent_branch_id, targetNodeId)
+      } else if (isMovingToDifferentParent) {
+        await store.reorderBranch(draggedBranchId, targetIndex, props.branch.parent_branch_id)
+      } else {
+        await store.reorderBranch(draggedBranchId, targetIndex, undefined)
+      }
+      
+    } else if (dragPosition.value === 'after') {
+      const siblings = getSiblings(props.branch.parent_branch_id, targetNodeId)
+      const targetIndex = siblings.findIndex(b => b.id === props.branch.id)
+      
+      const isMovingToDifferentParent = draggedParentId !== props.branch.parent_branch_id
+      const isMovingToDifferentNode = draggedNodeId !== targetNodeId
+      
+      if (isMovingToDifferentNode) {
+        await store.reorderBranch(draggedBranchId, targetIndex + 1, props.branch.parent_branch_id, targetNodeId)
+      } else if (isMovingToDifferentParent) {
+        await store.reorderBranch(draggedBranchId, targetIndex + 1, props.branch.parent_branch_id)
+      } else {
+        await store.reorderBranch(draggedBranchId, targetIndex + 1, undefined)
+      }
+      
+    } else if (dragPosition.value === 'child') {
+      const isMovingToDifferentNode = draggedNodeId !== targetNodeId
+      
+      if (isMovingToDifferentNode) {
+        await store.reorderBranch(draggedBranchId, 0, props.branch.id, targetNodeId)
+      } else {
+        await store.reorderBranch(draggedBranchId, 0, props.branch.id)
+      }
     }
     
     emit('select-branch', null)
+    
+    const positionLabel = {
+      'before': '之前',
+      'after': '之后',
+      'child': '作为子分支'
+    }
+    
+    console.log(`拖拽成功: 移动到 "${props.branch.title}" ${positionLabel[dragPosition.value] || ''}`)
+    
   } catch (err) {
     console.error('拖拽失败:', err)
+    store.error = err.response?.data?.error || '拖拽失败'
+    emit('drag-failed', err)
   } finally {
     store.clearDragState()
-    dragOverType.value = 'sibling'
+    dragPosition.value = null
   }
 }
 
-function getSiblings() {
-  const parentId = props.branch.parent_branch_id
-  const nodeId = props.branch.node_id
-  
+function getSiblings(parentId, nodeId) {
   const node = store.nodes.find(n => n.id === nodeId)
   if (!node) return []
   
@@ -444,8 +550,7 @@ watch(() => props.currentPath, (newPath) => {
   background-color: #EFF6FF !important;
 }
 
-.drag-over-as-child {
-  border-color: #2563EB !important;
-  background-color: #DBEAFE !important;
+.draggable-branch {
+  position: relative;
 }
 </style>
