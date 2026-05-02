@@ -14,7 +14,9 @@ export const nodesApi = {
   update: (id, data) => api.put(`/nodes/${id}`, data),
   delete: (id) => api.delete(`/nodes/${id}`),
   getBranches: (nodeId) => api.get(`/nodes/${nodeId}/branches`),
-  markAsKeyNode: (id, isKeyNode) => api.put(`/nodes/${id}/key-node`, { is_key_node: isKeyNode })
+  markAsKeyNode: (id, isKeyNode) => api.put(`/nodes/${id}/key-node`, { is_key_node: isKeyNode }),
+  updatePosition: (id, position) => api.put(`/nodes/${id}/position`, position),
+  getRelations: (nodeId) => api.get(`/nodes/${nodeId}/relations`)
 }
 
 export const branchesApi = {
@@ -22,11 +24,27 @@ export const branchesApi = {
   create: (nodeId, data) => api.post(`/nodes/${nodeId}/branches`, data),
   update: (id, data) => api.put(`/branches/${id}`, data),
   delete: (id) => api.delete(`/branches/${id}`),
-  updateRating: (id, ratings) => api.put(`/branches/${id}/rating`, ratings)
+  updateRating: (id, ratings) => api.put(`/branches/${id}/rating`, ratings),
+  reorder: (id, data) => api.put(`/branches/${id}/reorder`, data),
+  collapse: (id, isCollapsed) => api.put(`/branches/${id}/collapse`, { is_collapsed: isCollapsed })
 }
 
 export const tagsApi = {
   getAll: () => api.get('/tags')
+}
+
+export const relationsApi = {
+  getAll: () => api.get('/relations'),
+  create: (data) => api.post('/relations', data),
+  delete: (id) => api.delete(`/relations/${id}`)
+}
+
+export const snapshotsApi = {
+  getAll: () => api.get('/snapshots'),
+  getById: (id) => api.get(`/snapshots/${id}`),
+  create: (data) => api.post('/snapshots', data),
+  restore: (id) => api.post(`/snapshots/${id}/restore`),
+  delete: (id) => api.delete(`/snapshots/${id}`)
 }
 
 export const searchApi = {
