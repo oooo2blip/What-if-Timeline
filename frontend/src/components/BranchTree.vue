@@ -175,30 +175,21 @@ function countTotalBranches(branches) {
   return count
 }
 
-function findAndExpandPath(branches, path, currentIndex = 0) {
-  if (currentIndex >= path.length) return
+function expandForCurrentPath() {
+  if (!props.currentPath || props.currentPath.length === 0) return
   
-  const targetBranch = path[currentIndex]
+  const pathIds = props.currentPath.map(b => b.id)
   
-  for (const branch of branches) {
-    if (branch.id === targetBranch.id) {
-      if (currentIndex < path.length - 1 && branch.children && branch.children.length > 0) {
+  for (const branch of props.branches) {
+    const indexInPath = pathIds.indexOf(branch.id)
+    if (indexInPath > -1) {
+      if (indexInPath < pathIds.length - 1 && branch.children && branch.children.length > 0) {
         if (!expandedBranches.value.includes(branch.id)) {
           expandedBranches.value.push(branch.id)
         }
-        findAndExpandPath(branch.children, path, currentIndex + 1)
       }
       break
     }
-    if (branch.children && branch.children.length > 0) {
-      findAndExpandPath(branch.children, path, currentIndex)
-    }
-  }
-}
-
-function expandForCurrentPath() {
-  if (props.currentPath && props.currentPath.length > 0) {
-    findAndExpandPath(props.branches, props.currentPath, 0)
   }
 }
 
