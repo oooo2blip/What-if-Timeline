@@ -217,7 +217,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { useTimelineStore } from '../stores/timelineStore'
 import NodeFormModal from '../components/NodeFormModal.vue'
@@ -226,6 +226,13 @@ import BranchTree from '../components/BranchTree.vue'
 
 const route = useRoute()
 const store = useTimelineStore()
+
+const props = defineProps({
+  branchIds: {
+    type: Array,
+    default: () => []
+  }
+})
 
 const showEditNodeModal = ref(false)
 const showAddBranchModal = ref(false)
@@ -338,16 +345,63 @@ function selectBranchForCompare(branch) {
   window.open(`/compare?${new URLSearchParams(query).toString()}`, '_blank')
 }
 
+function buildBranchPathFromIds(branches, branchIds, currentPath = []) {
+  for (const branch of branches) {
+    const idIndex = branchIds.indexOf(branch.id)
+    if (idIndex > -1) {
+      const newPath = [...currentPath, branch]
+      if (idIndex === branchIds.length - 1) {
+        return newPath
+      }
+      if (branch.children && branch.children.length > 0) {
+        const found = buildBranchPathFromIds(branch.children, branchIds, newPath)
+        if (found) {
+          return found
+        }
+      }
+    }
+    if (branch.children && branch.children.length > 0) {
+      const found = buildBranchPathFromIds(branch.children, branchIds, currentPath)
+      if (found) {
+        return found
+      }
+    }
+  }
+  return null
+}
+
+async function setupBranchPath() {
+  if (props.branchIds && props.branchIds.length > 0 && store.currentNode) {
+    await nextTick()
+    if (store.currentNode.branches) {
+      const path = buildBranchPathFromIds(store.currentNode.branches, props.branchIds)
+      if (path && path.length > 0) {
+        store.setBranchPath(path)
+      }
+    }
+  }
+}
+
 watch(() => route.params.id, async (newId) => {
   if (newId) {
     store.clearCurrentNode()
     await store.fetchNodeById(newId)
+    await setupBranchPath()
   }
 }, { immediate: true })
 
+watch(() => props.branchIds, async (newBranchIds) => {
+  if (newBranchIds && newBranchIds.length > 0 && store.currentNode) {
+    await setupBranchPath()
+  }
+}, { immediate: true, deep: true })
+
 onMounted(async () => {
   if (route.params.id) {
-    await store.fetchNodeById(route.params.id)
+    if (!store.currentNode || store.currentNode.id !== route.params.id) {
+      await store.fetchNodeById(route.params.id)
+    }
+    await setupBranchPath()
   }
 })
 </script>

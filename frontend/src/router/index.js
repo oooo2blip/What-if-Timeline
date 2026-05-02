@@ -13,7 +13,10 @@ const routes = [
   {
     path: '/node/:id',
     name: 'node-detail',
-    component: NodeDetailView
+    component: NodeDetailView,
+    props: route => ({
+      branchIds: route.query.branchIds ? route.query.branchIds.split(',') : []
+    })
   },
   {
     path: '/compare',

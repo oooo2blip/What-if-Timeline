@@ -1,10 +1,71 @@
+const initSqlJs = require('sql.js');
+const fs = require('fs');
+const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
-let nodes = [];
-let branches = [];
-let tags = [];
-let nodeTags = [];
-let branchTags = [];
+const dbPath = path.join(__dirname, 'timeline.db');
+let db = null;
+
+async function initDatabase() {
+  const SQL = await initSqlJs();
+  
+  if (fs.existsSync(dbPath)) {
+    const fileBuffer = fs.readFileSync(dbPath);
+    db = new SQL.Database(fileBuffer);
+    console.log('数据库从文件加载成功');
+  } else {
+    db = new SQL.Database();
+    console.log('创建新数据库');
+    createTables();
+    initSampleData();
+    saveDatabase();
+  }
+}
+
+function createTables() {
+  db.run(`CREATE TABLE IF NOT EXISTS nodes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT,
+    date TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS branches (
+    id TEXT PRIMARY KEY,
+    node_id TEXT NOT NULL,
+    parent_branch_id TEXT,
+    title TEXT NOT NULL,
+    content TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (node_id) REFERENCES nodes (id),
+    FOREIGN KEY (parent_branch_id) REFERENCES branches (id)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS tags (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    color TEXT DEFAULT '#3B82F6'
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS node_tags (
+    node_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (node_id, tag_id),
+    FOREIGN KEY (node_id) REFERENCES nodes (id),
+    FOREIGN KEY (tag_id) REFERENCES tags (id)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS branch_tags (
+    branch_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (branch_id, tag_id),
+    FOREIGN KEY (branch_id) REFERENCES branches (id),
+    FOREIGN KEY (tag_id) REFERENCES tags (id)
+  )`);
+}
 
 function getTimestamp() {
   return new Date().toISOString();
@@ -17,7 +78,10 @@ function initSampleData() {
     { id: uuidv4(), name: '个人', color: '#10B981' },
     { id: uuidv4(), name: '决策', color: '#F59E0B' }
   ];
-  tags = sampleTags;
+
+  for (const tag of sampleTags) {
+    db.run('INSERT INTO tags (id, name, color) VALUES (?, ?, ?)', [tag.id, tag.name, tag.color]);
+  }
 
   const node1 = {
     id: uuidv4(),
@@ -37,14 +101,20 @@ function initSampleData() {
     updated_at: getTimestamp()
   };
 
-  nodes = [node1, node2];
+  db.run(
+    'INSERT INTO nodes (id, title, content, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [node1.id, node1.title, node1.content, node1.date, node1.created_at, node1.updated_at]
+  );
 
-  nodeTags = [
-    { node_id: node1.id, tag_id: sampleTags[2].id },
-    { node_id: node1.id, tag_id: sampleTags[3].id },
-    { node_id: node2.id, tag_id: sampleTags[1].id },
-    { node_id: node2.id, tag_id: sampleTags[3].id }
-  ];
+  db.run(
+    'INSERT INTO nodes (id, title, content, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [node2.id, node2.title, node2.content, node2.date, node2.created_at, node2.updated_at]
+  );
+
+  db.run('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)', [node1.id, sampleTags[2].id]);
+  db.run('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)', [node1.id, sampleTags[3].id]);
+  db.run('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)', [node2.id, sampleTags[1].id]);
+  db.run('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)', [node2.id, sampleTags[3].id]);
 
   const branch1_1 = {
     id: uuidv4(),
@@ -86,35 +156,87 @@ function initSampleData() {
     updated_at: getTimestamp()
   };
 
-  branches = [branch1_1, branch1_2, branch1_1_1, branch2_1];
+  db.run(
+    'INSERT INTO branches (id, node_id, parent_branch_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [branch1_1.id, branch1_1.node_id, branch1_1.parent_branch_id, branch1_1.title, branch1_1.content, branch1_1.created_at, branch1_1.updated_at]
+  );
 
-  branchTags = [
-    { branch_id: branch1_1.id, tag_id: sampleTags[3].id },
-    { branch_id: branch1_2.id, tag_id: sampleTags[3].id },
-    { branch_id: branch1_1_1.id, tag_id: sampleTags[1].id },
-    { branch_id: branch2_1.id, tag_id: sampleTags[3].id }
-  ];
+  db.run(
+    'INSERT INTO branches (id, node_id, parent_branch_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [branch1_2.id, branch1_2.node_id, branch1_2.parent_branch_id, branch1_2.title, branch1_2.content, branch1_2.created_at, branch1_2.updated_at]
+  );
+
+  db.run(
+    'INSERT INTO branches (id, node_id, parent_branch_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [branch1_1_1.id, branch1_1_1.node_id, branch1_1_1.parent_branch_id, branch1_1_1.title, branch1_1_1.content, branch1_1_1.created_at, branch1_1_1.updated_at]
+  );
+
+  db.run(
+    'INSERT INTO branches (id, node_id, parent_branch_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [branch2_1.id, branch2_1.node_id, branch2_1.parent_branch_id, branch2_1.title, branch2_1.content, branch2_1.created_at, branch2_1.updated_at]
+  );
+
+  db.run('INSERT INTO branch_tags (branch_id, tag_id) VALUES (?, ?)', [branch1_1.id, sampleTags[3].id]);
+  db.run('INSERT INTO branch_tags (branch_id, tag_id) VALUES (?, ?)', [branch1_2.id, sampleTags[3].id]);
+  db.run('INSERT INTO branch_tags (branch_id, tag_id) VALUES (?, ?)', [branch1_1_1.id, sampleTags[1].id]);
+  db.run('INSERT INTO branch_tags (branch_id, tag_id) VALUES (?, ?)', [branch2_1.id, sampleTags[3].id]);
+
+  console.log('示例数据初始化完成');
 }
 
-initSampleData();
+function saveDatabase() {
+  const data = db.export();
+  const buffer = Buffer.from(data);
+  fs.writeFileSync(dbPath, buffer);
+}
 
 function getTagsForEntity(entityId, tagTable, entityIdColumn) {
-  const tagLinks = tagTable.filter(link => link[entityIdColumn] === entityId);
-  return tagLinks.map(link => tags.find(t => t.id === link.tag_id)).filter(Boolean);
+  const query = `
+    SELECT t.id, t.name, t.color 
+    FROM tags t 
+    JOIN ${tagTable} nt ON t.id = nt.tag_id 
+    WHERE nt.${entityIdColumn} = ?
+  `;
+  const result = db.exec(query, [entityId]);
+  if (result.length === 0) return [];
+  
+  const columns = result[0].columns;
+  return result[0].values.map(row => {
+    const obj = {};
+    columns.forEach((col, i) => {
+      obj[col] = row[i];
+    });
+    return obj;
+  });
 }
 
 function getBranchesWithTags(nodeId, parentBranchId = null) {
-  const matchedBranches = branches.filter(b => b.node_id === nodeId && b.parent_branch_id === parentBranchId);
+  let query = 'SELECT * FROM branches WHERE node_id = ? AND parent_branch_id IS ? ORDER BY created_at';
+  const result = db.exec(query, [nodeId, parentBranchId]);
   
-  for (const branch of matchedBranches) {
-    branch.tags = getTagsForEntity(branch.id, branchTags, 'branch_id');
+  if (result.length === 0) return [];
+  
+  const columns = result[0].columns;
+  const branches = result[0].values.map(row => {
+    const obj = {};
+    columns.forEach((col, i) => {
+      obj[col] = row[i];
+    });
+    return obj;
+  });
+
+  for (const branch of branches) {
+    branch.tags = getTagsForEntity(branch.id, 'branch_tags', 'branch_id');
     branch.children = getBranchesWithTags(nodeId, branch.id);
   }
 
-  return matchedBranches;
+  return branches;
 }
 
-const db = {
+const database = {
+  init: initDatabase,
+  save: saveDatabase,
+  
   prepare: function(query) {
     const self = this;
     return {
@@ -135,236 +257,60 @@ const db = {
     
     if (query.toUpperCase().startsWith('SELECT')) {
       return this.handleSelect(query, params, mode);
-    } else if (query.toUpperCase().startsWith('INSERT')) {
-      return this.handleInsert(query, params);
-    } else if (query.toUpperCase().startsWith('UPDATE')) {
-      return this.handleUpdate(query, params);
-    } else if (query.toUpperCase().startsWith('DELETE')) {
-      return this.handleDelete(query, params);
+    } else if (query.toUpperCase().startsWith('INSERT') || 
+               query.toUpperCase().startsWith('UPDATE') || 
+               query.toUpperCase().startsWith('DELETE')) {
+      return this.handleWrite(query, params);
     }
     
     return [];
   },
 
   handleSelect: function(query, params, mode) {
-    if (query.includes('nodes ORDER BY date')) {
-      return [...nodes].sort((a, b) => new Date(a.date) - new Date(b.date));
-    }
-    
-    if (query.includes('FROM nodes WHERE id = ?')) {
-      return nodes.find(n => n.id === params[0]);
-    }
-    
-    if (query.includes('FROM tags')) {
-      return tags;
-    }
-    
-    if (query.includes('FROM tags WHERE name = ?')) {
-      return tags.find(t => t.name === params[0]);
-    }
-    
-    if (query.includes('FROM branches WHERE id = ?')) {
-      return branches.find(b => b.id === params[0]);
-    }
-    
-    if (query.includes('LIKE ? OR content LIKE ?')) {
-      const pattern = params[0];
-      const keyword = pattern.replace(/%/g, '').toLowerCase();
+    try {
+      const result = db.exec(query, params);
       
-      if (query.includes('FROM nodes')) {
-        return nodes.filter(n => 
-          n.title.toLowerCase().includes(keyword) || 
-          (n.content && n.content.toLowerCase().includes(keyword))
-        );
-      } else {
-        return branches.filter(b => 
-          b.title.toLowerCase().includes(keyword) || 
-          (b.content && b.content.toLowerCase().includes(keyword))
-        );
+      if (result.length === 0) {
+        return mode === 'get' ? undefined : [];
       }
-    }
-    
-    if (query.includes('JOIN node_tags')) {
-      const tagName = params[0];
-      const tag = tags.find(t => t.name === tagName);
-      if (!tag) return [];
-      const linkedNodeIds = nodeTags.filter(nt => nt.tag_id === tag.id).map(nt => nt.node_id);
-      return nodes.filter(n => linkedNodeIds.includes(n.id));
-    }
-    
-    if (query.includes('JOIN branch_tags')) {
-      const tagName = params[0];
-      const tag = tags.find(t => t.name === tagName);
-      if (!tag) return [];
-      const linkedBranchIds = branchTags.filter(bt => bt.tag_id === tag.id).map(bt => bt.branch_id);
-      return branches.filter(b => linkedBranchIds.includes(b.id));
-    }
-    
-    return [];
-  },
-
-  handleInsert: function(query, params) {
-    if (query.includes('INTO nodes')) {
-      const newNode = {
-        id: params[0],
-        title: params[1],
-        content: params[2],
-        date: params[3],
-        created_at: params[4],
-        updated_at: params[5]
-      };
-      nodes.push(newNode);
-      return { changes: 1, lastInsertRowid: newNode.id };
-    }
-    
-    if (query.includes('INTO tags')) {
-      const newTag = {
-        id: params[0],
-        name: params[1],
-        color: '#3B82F6'
-      };
-      tags.push(newTag);
-      return { changes: 1, lastInsertRowid: newTag.id };
-    }
-    
-    if (query.includes('INTO node_tags')) {
-      nodeTags.push({
-        node_id: params[0],
-        tag_id: params[1]
+      
+      const columns = result[0].columns;
+      const rows = result[0].values.map(row => {
+        const obj = {};
+        columns.forEach((col, i) => {
+          obj[col] = row[i];
+        });
+        return obj;
       });
-      return { changes: 1 };
+      
+      if (mode === 'get') {
+        return rows[0];
+      }
+      
+      return rows;
+    } catch (err) {
+      console.error('查询错误:', err);
+      return mode === 'get' ? undefined : [];
     }
-    
-    if (query.includes('INTO branches')) {
-      const newBranch = {
-        id: params[0],
-        node_id: params[1],
-        parent_branch_id: params[2],
-        title: params[3],
-        content: params[4],
-        created_at: params[5],
-        updated_at: params[6]
-      };
-      branches.push(newBranch);
-      return { changes: 1, lastInsertRowid: newBranch.id };
-    }
-    
-    if (query.includes('INTO branch_tags')) {
-      branchTags.push({
-        branch_id: params[0],
-        tag_id: params[1]
-      });
-      return { changes: 1 };
-    }
-    
-    return { changes: 0 };
   },
 
-  handleUpdate: function(query, params) {
-    if (query.includes('UPDATE nodes')) {
-      const nodeId = params[params.length - 1];
-      const node = nodes.find(n => n.id === nodeId);
-      if (!node) return { changes: 0 };
-      
-      let paramIndex = 0;
-      if (query.includes('title = ?')) {
-        node.title = params[paramIndex++];
-      }
-      if (query.includes('content = ?')) {
-        node.content = params[paramIndex++];
-      }
-      if (query.includes('date = ?')) {
-        node.date = params[paramIndex++];
-      }
-      node.updated_at = getTimestamp();
-      
+  handleWrite: function(query, params) {
+    try {
+      db.run(query, params);
+      saveDatabase();
       return { changes: 1 };
-    }
-    
-    if (query.includes('UPDATE branches')) {
-      const branchId = params[params.length - 1];
-      const branch = branches.find(b => b.id === branchId);
-      if (!branch) return { changes: 0 };
-      
-      let paramIndex = 0;
-      if (query.includes('title = ?')) {
-        branch.title = params[paramIndex++];
-      }
-      if (query.includes('content = ?')) {
-        branch.content = params[paramIndex++];
-      }
-      branch.updated_at = getTimestamp();
-      
-      return { changes: 1 };
-    }
-    
-    return { changes: 0 };
-  },
-
-  handleDelete: function(query, params) {
-    if (query.includes('FROM nodes WHERE id = ?')) {
-      const nodeId = params[0];
-      const index = nodes.findIndex(n => n.id === nodeId);
-      if (index > -1) {
-        nodes.splice(index, 1);
-        return { changes: 1 };
-      }
+    } catch (err) {
+      console.error('写入错误:', err);
       return { changes: 0 };
     }
-    
-    if (query.includes('FROM node_tags WHERE node_id = ?')) {
-      const nodeId = params[0];
-      const before = nodeTags.length;
-      nodeTags = nodeTags.filter(nt => nt.node_id !== nodeId);
-      return { changes: before - nodeTags.length };
-    }
-    
-    if (query.includes('FROM branches WHERE node_id = ?')) {
-      const nodeId = params[0];
-      const before = branches.length;
-      branches = branches.filter(b => b.node_id !== nodeId);
-      return { changes: before - branches.length };
-    }
-    
-    if (query.includes('FROM branches WHERE id = ?')) {
-      const branchId = params[0];
-      
-      function deleteBranchTree(id) {
-        const children = branches.filter(b => b.parent_branch_id === id);
-        for (const child of children) {
-          deleteBranchTree(child.id);
-        }
-        branchTags = branchTags.filter(bt => bt.branch_id !== id);
-        const index = branches.findIndex(b => b.id === id);
-        if (index > -1) {
-          branches.splice(index, 1);
-        }
-      }
-      
-      deleteBranchTree(branchId);
-      return { changes: 1 };
-    }
-    
-    if (query.includes('FROM branch_tags WHERE branch_id = ?')) {
-      const branchId = params[0];
-      const before = branchTags.length;
-      branchTags = branchTags.filter(bt => bt.branch_id !== branchId);
-      return { changes: before - branchTags.length };
-    }
-    
-    if (query.includes('branch_id IN')) {
-      const nodeId = params[0];
-      const branchIds = branches.filter(b => b.node_id === nodeId).map(b => b.id);
-      const before = branchTags.length;
-      branchTags = branchTags.filter(bt => !branchIds.includes(bt.branch_id));
-      return { changes: before - branchTags.length };
-    }
-    
-    return { changes: 0 };
   },
 
   getTagsForEntity,
-  getBranchesWithTags
+  getBranchesWithTags,
+  
+  getDatabaseInstance: function() {
+    return db;
+  }
 };
 
-module.exports = db;
+module.exports = database;
