@@ -1055,6 +1055,11 @@ function startDrag(event, node) {
     draggingNodeIds.value = [node.id]
   }
   
+  const actionType = draggingNodeIds.value.length > 1 ? 'moveNodes' : 'updatePosition'
+  store.startContinuousAction(actionType, { 
+    nodeIds: [...draggingNodeIds.value] 
+  })
+  
   isDragging.value = true
   alignmentLines.value = []
   
@@ -1158,6 +1163,8 @@ async function handleDragEnd() {
       position_y: nodePositions.value[nodeId]?.y || getNodeY(nodeId)
     })
   }
+  
+  store.endContinuousAction()
   
   isDragging.value = false
   draggingNodeIds.value = []
