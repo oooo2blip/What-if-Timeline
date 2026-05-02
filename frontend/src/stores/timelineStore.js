@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { nodesApi, branchesApi, tagsApi, searchApi } from '../api'
+import { nodesApi, branchesApi, tagsApi, searchApi, pathsApi } from '../api'
 
 export const useTimelineStore = defineStore('timeline', () => {
   const nodes = ref([])
@@ -10,6 +10,11 @@ export const useTimelineStore = defineStore('timeline', () => {
   const searchResults = ref({ nodes: [], branches: [] })
   const loading = ref(false)
   const error = ref(null)
+  
+  const paths = ref([])
+  const currentPath = ref(null)
+  const viewMode = ref('timeline')
+  const comparePaths = ref([])
 
   const sortedNodes = computed(() => {
     return [...nodes.value].sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -264,6 +269,193 @@ export const useTimelineStore = defineStore('timeline', () => {
     currentBranchPath.value = []
   }
 
+  async function markAsKeyNode(nodeId, isKeyNode) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await nodesApi.markAsKeyNode(nodeId, isKeyNode)
+      const index = nodes.value.findIndex(n => n.id === nodeId)
+      if (index !== -1) {
+        nodes.value[index] = response.data
+      }
+      if (currentNode.value?.id === nodeId) {
+        currentNode.value = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '标记关键节点失败'
+      console.error('标记关键节点失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updateBranchRating(branchId, ratings) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await branchesApi.updateRating(branchId, ratings)
+      updateBranchInNodes(nodes.value, response.data)
+      if (currentNode.value) {
+        updateBranchInNodes([currentNode.value], response.data)
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新评分失败'
+      console.error('更新评分失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchPaths() {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await pathsApi.getAll()
+      paths.value = response.data
+      return paths.value
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取路径列表失败'
+      console.error('获取路径列表失败:', err)
+      return []
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchPathById(id) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await pathsApi.getById(id)
+      currentPath.value = response.data
+      return currentPath.value
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取路径失败'
+      console.error('获取路径失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createPath(data) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await pathsApi.create(data)
+      paths.value.push(response.data)
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '创建路径失败'
+      console.error('创建路径失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updatePath(id, data) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await pathsApi.update(id, data)
+      const index = paths.value.findIndex(p => p.id === id)
+      if (index !== -1) {
+        paths.value[index] = response.data
+      }
+      if (currentPath.value?.id === id) {
+        currentPath.value = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新路径失败'
+      console.error('更新路径失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function deletePath(id) {
+    loading.value = true
+    error.value = null
+    try {
+      await pathsApi.delete(id)
+      paths.value = paths.value.filter(p => p.id !== id)
+      if (currentPath.value?.id === id) {
+        currentPath.value = null
+      }
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || '删除路径失败'
+      console.error('删除路径失败:', err)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function comparePaths(path1Id, path2Id) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await pathsApi.compare(path1Id, path2Id)
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '路径对比失败'
+      console.error('路径对比失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function advancedSearch(params) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await searchApi.advancedSearch(params)
+      searchResults.value = response.data
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '高级搜索失败'
+      console.error('高级搜索失败:', err)
+      return { nodes: [], branches: [] }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  function setViewMode(mode) {
+    if (['timeline', 'tree', 'path'].includes(mode)) {
+      viewMode.value = mode
+    }
+  }
+
+  function setCurrentPath(path) {
+    currentPath.value = path
+  }
+
+  function toggleComparePath(path) {
+    const index = comparePaths.value.findIndex(p => p.id === path.id)
+    if (index > -1) {
+      comparePaths.value.splice(index, 1)
+    } else {
+      if (comparePaths.value.length >= 2) {
+        comparePaths.value.shift()
+      }
+      comparePaths.value.push(path)
+    }
+  }
+
+  function clearComparePaths() {
+    comparePaths.value = []
+  }
+
   return {
     nodes,
     currentNode,
@@ -272,6 +464,10 @@ export const useTimelineStore = defineStore('timeline', () => {
     searchResults,
     loading,
     error,
+    paths,
+    currentPath,
+    viewMode,
+    comparePaths,
     sortedNodes,
     fetchNodes,
     fetchNodeById,
@@ -285,6 +481,19 @@ export const useTimelineStore = defineStore('timeline', () => {
     search,
     setCurrentNode,
     setBranchPath,
-    clearCurrentNode
+    clearCurrentNode,
+    markAsKeyNode,
+    updateBranchRating,
+    fetchPaths,
+    fetchPathById,
+    createPath,
+    updatePath,
+    deletePath,
+    comparePaths,
+    advancedSearch,
+    setViewMode,
+    setCurrentPath,
+    toggleComparePath,
+    clearComparePaths
   }
 })

@@ -1,15 +1,18 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center space-x-4">
-      <button 
-        @click="$router.back()"
-        class="p-2 text-gray-500 hover:text-gray-700 transition-colors"
-      >
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-        </svg>
-      </button>
-      <h1 class="text-2xl font-bold text-gray-900">节点详情</h1>
+    <div class="flex items-center justify-between">
+      <div class="flex items-center space-x-4">
+        <button 
+          @click="$router.back()"
+          class="p-2 text-gray-500 hover:text-gray-700 transition-colors"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+          </svg>
+        </button>
+        <h1 class="text-2xl font-bold text-gray-900">节点详情</h1>
+      </div>
+      <ViewModeSwitch />
     </div>
 
     <div v-if="store.loading" class="text-center py-12">
@@ -29,10 +32,32 @@
         <div class="bg-white rounded-lg shadow p-6">
           <div class="flex justify-between items-start">
             <div>
-              <h2 class="text-xl font-semibold text-gray-900">{{ store.currentNode.title }}</h2>
+              <div class="flex items-center space-x-2">
+                <h2 class="text-xl font-semibold text-gray-900">{{ store.currentNode.title }}</h2>
+                <button 
+                  v-if="store.currentNode.is_key_node"
+                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800"
+                  title="关键节点"
+                >
+                  <svg class="w-3 h-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"></path>
+                  </svg>
+                  关键节点
+                </button>
+              </div>
               <p class="mt-1 text-sm text-gray-500">{{ formatDate(store.currentNode.date) }}</p>
             </div>
             <div class="flex space-x-2">
+              <button 
+                @click="toggleKeyNode"
+                class="p-2 transition-colors"
+                :class="store.currentNode.is_key_node ? 'text-yellow-600' : 'text-gray-400 hover:text-yellow-600'"
+                :title="store.currentNode.is_key_node ? '取消关键节点标记' : '标记为关键节点'"
+              >
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"></path>
+                </svg>
+              </button>
               <button 
                 @click="editCurrentNode"
                 class="p-2 text-gray-400 hover:text-blue-600 transition-colors"
@@ -89,17 +114,23 @@
             <BranchTree 
               :branches="store.currentNode.branches"
               :current-path="store.currentBranchPath"
+              :view-mode="store.viewMode"
+              :current-path-branches="store.currentPath?.branches || []"
               @select-branch="handleSelectBranch"
               @add-child="handleAddChildBranch"
               @edit="handleEditBranch"
               @delete="confirmDeleteBranch"
               @select-for-compare="selectBranchForCompare"
+              @open-rating-modal="openRatingModal"
+              @toggle-branch-in-path="toggleBranchInPath"
             />
           </div>
         </div>
       </div>
 
       <div class="space-y-6">
+        <PathManager />
+
         <div class="bg-white rounded-lg shadow p-6">
           <h3 class="text-lg font-medium text-gray-900 mb-4">当前路径</h3>
           
@@ -116,7 +147,7 @@
             </div>
 
             <div 
-              v-for="(branch, index) in store.currentBranchPath" 
+              v-for="(branch, index) in displayCurrentPath" 
               :key="branch.id"
               class="p-3 rounded-lg bg-purple-50 border border-purple-200"
             >
@@ -129,12 +160,19 @@
             </div>
           </div>
 
-          <div v-if="store.currentBranchPath.length > 0" class="mt-4">
+          <div v-if="displayCurrentPath.length > 0" class="mt-4 flex space-x-2">
             <button 
               @click="navigateUp"
-              class="w-full py-2 text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-lg"
+              class="flex-1 py-2 text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-lg"
             >
               ↑ 返回上一级
+            </button>
+            <button 
+              v-if="store.currentBranchPath.length > 0 && !isCurrentPathSaved"
+              @click="saveCurrentPath"
+              class="flex-1 py-2 text-sm text-purple-600 hover:text-purple-700 border border-purple-300 rounded-lg"
+            >
+              保存为路径
             </button>
           </div>
         </div>
@@ -142,7 +180,7 @@
         <div class="bg-white rounded-lg shadow p-6">
           <h3 class="text-lg font-medium text-gray-900 mb-4">当前内容</h3>
           
-          <div v-if="store.currentBranchPath.length > 0">
+          <div v-if="displayCurrentPath.length > 0">
             <h4 class="font-medium text-purple-800">{{ currentPathBranch?.title }}</h4>
             <div class="mt-2 flex flex-wrap gap-2">
               <span 
@@ -153,6 +191,31 @@
                 {{ tag.name }}
               </span>
             </div>
+            
+            <div v-if="hasAnyRating(currentPathBranch)" class="mt-3 flex flex-wrap gap-2">
+              <span 
+                v-if="currentPathBranch?.satisfaction !== null && currentPathBranch?.satisfaction !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="currentPathBranch.satisfaction >= 7 ? 'bg-green-100 text-green-800' : currentPathBranch.satisfaction >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'"
+              >
+                满意度: {{ currentPathBranch.satisfaction }}
+              </span>
+              <span 
+                v-if="currentPathBranch?.regret !== null && currentPathBranch?.regret !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="currentPathBranch.regret >= 7 ? 'bg-red-100 text-red-800' : currentPathBranch.regret >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                后悔度: {{ currentPathBranch.regret }}
+              </span>
+              <span 
+                v-if="currentPathBranch?.difficulty !== null && currentPathBranch?.difficulty !== undefined"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                :class="currentPathBranch.difficulty >= 7 ? 'bg-orange-100 text-orange-800' : currentPathBranch.difficulty >= 4 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'"
+              >
+                难度: {{ currentPathBranch.difficulty }}
+              </span>
+            </div>
+            
             <p class="mt-3 text-gray-700 whitespace-pre-wrap">{{ currentPathBranch?.content || '暂无内容' }}</p>
           </div>
           
@@ -213,6 +276,51 @@
         </div>
       </div>
     </div>
+
+    <div 
+      v-if="showSavePathModal"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showSavePathModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-sm w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">保存为路径</h3>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">路径名称</label>
+            <input 
+              v-model="newPathName"
+              type="text"
+              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="输入路径名称"
+            >
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">描述（可选）</label>
+            <textarea 
+              v-model="newPathDescription"
+              rows="2"
+              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="输入路径描述"
+            ></textarea>
+          </div>
+        </div>
+        <div class="flex justify-end space-x-3 mt-6">
+          <button 
+            @click="showSavePathModal = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="handleSavePath"
+            :disabled="!newPathName.trim()"
+            class="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white rounded-lg transition-colors"
+          >
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -223,6 +331,8 @@ import { useTimelineStore } from '../stores/timelineStore'
 import NodeFormModal from '../components/NodeFormModal.vue'
 import BranchFormModal from '../components/BranchFormModal.vue'
 import BranchTree from '../components/BranchTree.vue'
+import PathManager from '../components/PathManager.vue'
+import ViewModeSwitch from '../components/ViewModeSwitch.vue'
 
 const route = useRoute()
 const store = useTimelineStore()
@@ -240,10 +350,29 @@ const editingBranch = ref(null)
 const parentBranchId = ref(null)
 const showDeleteConfirm = ref(false)
 const branchToDelete = ref(null)
+const showSavePathModal = ref(false)
+const newPathName = ref('')
+const newPathDescription = ref('')
+
+const displayCurrentPath = computed(() => {
+  if (store.viewMode === 'path' && store.currentPath?.branches?.length > 0) {
+    return store.currentPath.branches
+  }
+  return store.currentBranchPath
+})
+
+const isCurrentPathSaved = computed(() => {
+  if (store.currentBranchPath.length === 0) return false
+  const currentBranchIds = store.currentBranchPath.map(b => b.id).join(',')
+  return store.paths.some(p => {
+    const pathBranchIds = (p.branches || []).map(b => b.id).join(',')
+    return pathBranchIds === currentBranchIds
+  })
+})
 
 const currentPathBranch = computed(() => {
-  if (store.currentBranchPath.length > 0) {
-    return store.currentBranchPath[store.currentBranchPath.length - 1]
+  if (displayCurrentPath.value.length > 0) {
+    return displayCurrentPath.value[displayCurrentPath.value.length - 1]
   }
   return null
 })
@@ -255,6 +384,12 @@ function formatDate(dateStr) {
 
 function editCurrentNode() {
   showEditNodeModal.value = true
+}
+
+async function toggleKeyNode() {
+  if (store.currentNode) {
+    await store.markAsKeyNode(store.currentNode.id, !store.currentNode.is_key_node)
+  }
 }
 
 async function handleSaveNode(data) {
@@ -296,6 +431,19 @@ function confirmDeleteBranch(branch) {
   showDeleteConfirm.value = true
 }
 
+function openRatingModal(branch) {
+  branchToDelete.value = branch
+}
+
+function toggleBranchInPath(branch) {
+  const index = store.currentBranchPath.findIndex(b => b.id === branch.id)
+  if (index > -1) {
+    store.setBranchPath(store.currentBranchPath.slice(0, index))
+  } else {
+    store.setBranchPath([...store.currentBranchPath, branch])
+  }
+}
+
 async function handleSaveBranch(data) {
   if (editingBranch.value) {
     await store.updateBranch(editingBranch.value.id, data)
@@ -324,9 +472,35 @@ async function handleDeleteBranch() {
 }
 
 function navigateUp() {
-  if (store.currentBranchPath.length > 0) {
-    store.setBranchPath(store.currentBranchPath.slice(0, -1))
+  if (displayCurrentPath.value.length > 0) {
+    if (store.viewMode === 'path' && store.currentPath) {
+      store.setCurrentPath(null)
+      store.setViewMode('timeline')
+    } else {
+      store.setBranchPath(store.currentBranchPath.slice(0, -1))
+    }
   }
+}
+
+function saveCurrentPath() {
+  newPathName.value = ''
+  newPathDescription.value = ''
+  showSavePathModal.value = true
+}
+
+async function handleSavePath() {
+  if (!newPathName.value.trim()) return
+  
+  const branchIds = store.currentBranchPath.map(b => b.id)
+  await store.createPath({
+    name: newPathName.value.trim(),
+    description: newPathDescription.value.trim() || null,
+    branchIds
+  })
+  
+  showSavePathModal.value = false
+  newPathName.value = ''
+  newPathDescription.value = ''
 }
 
 function selectNodeForCompare(node) {
@@ -343,6 +517,13 @@ function selectBranchForCompare(branch) {
     leftId: branch.id
   }
   window.open(`/compare?${new URLSearchParams(query).toString()}`, '_blank')
+}
+
+function hasAnyRating(branch) {
+  if (!branch) return false
+  return (branch.satisfaction !== null && branch.satisfaction !== undefined) ||
+         (branch.regret !== null && branch.regret !== undefined) ||
+         (branch.difficulty !== null && branch.difficulty !== undefined)
 }
 
 function buildBranchPathFromIds(branches, branchIds, currentPath = []) {
@@ -386,6 +567,7 @@ watch(() => route.params.id, async (newId) => {
   if (newId) {
     store.clearCurrentNode()
     await store.fetchNodeById(newId)
+    await store.fetchPaths()
     await setupBranchPath()
   }
 }, { immediate: true })
@@ -401,6 +583,7 @@ onMounted(async () => {
     if (!store.currentNode || store.currentNode.id !== route.params.id) {
       await store.fetchNodeById(route.params.id)
     }
+    await store.fetchPaths()
     await setupBranchPath()
   }
 })
