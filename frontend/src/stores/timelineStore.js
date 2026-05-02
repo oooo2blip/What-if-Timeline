@@ -469,13 +469,16 @@ export const useTimelineStore = defineStore('timeline', () => {
     comparePaths.value = []
   }
 
-  async function reorderBranch(branchId, newIndex, targetParentId) {
+  async function reorderBranch(branchId, newIndex, targetParentId, targetNodeId) {
     loading.value = true
     error.value = null
     try {
       const data = { newIndex }
       if (targetParentId !== undefined) {
         data.targetParentId = targetParentId
+      }
+      if (targetNodeId !== undefined) {
+        data.targetNodeId = targetNodeId
       }
       const response = await branchesApi.reorder(branchId, data)
       await fetchNodes()

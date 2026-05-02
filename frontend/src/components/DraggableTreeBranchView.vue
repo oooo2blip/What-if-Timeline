@@ -373,24 +373,17 @@ async function handleDrop(event) {
     const data = JSON.parse(event.dataTransfer.getData('text/plain'))
     const draggedBranchId = data.id
     const draggedNodeId = data.node_id
+    const targetNodeId = props.branch.node_id
     
     if (draggedBranchId === props.branch.id) {
       store.clearDragState()
       return
     }
     
-    if (draggedNodeId !== props.branch.node_id) {
-      store.error = '只能在同一节点内移动分支'
-      store.clearDragState()
-      return
-    }
-    
     if (dragOverType.value === 'child') {
-      await store.reorderBranch(draggedBranchId, 0, props.branch.id)
+      await store.reorderBranch(draggedBranchId, 0, props.branch.id, targetNodeId)
     } else {
-      const siblings = getSiblings()
-      const newIndex = siblings.findIndex(b => b.id === props.branch.id)
-      await store.reorderBranch(draggedBranchId, newIndex, undefined)
+      await store.reorderBranch(draggedBranchId, 0, null, targetNodeId)
     }
     
     emit('select-branch', null)
