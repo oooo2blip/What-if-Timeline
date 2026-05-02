@@ -28,7 +28,7 @@ function getBranchesWithTags(nodeId, parentBranchId = null) {
   const branches = db.prepare(`
     SELECT * FROM branches 
     WHERE node_id = ? AND parent_branch_id IS ?
-    ORDER BY created_at
+    ORDER BY order_index, created_at
   `).all(nodeId, parentBranchId);
 
   for (const branch of branches) {
@@ -759,7 +759,9 @@ app.get('/api/advanced-search', (req, res) => {
     minRegret,
     maxRegret,
     minDifficulty,
-    maxDifficulty
+    maxDifficulty,
+    hasBranches,
+    hasRelations
   } = req.query;
 
   try {
@@ -825,6 +827,18 @@ app.get('/api/advanced-search', (req, res) => {
       branchValues.push(parseInt(maxDifficulty));
     }
 
+    if (hasBranches === 'true') {
+      nodeConditions.push(`EXISTS (SELECT 1 FROM branches b WHERE b.node_id = n.id)`);
+    } else if (hasBranches === 'false') {
+      nodeConditions.push(`NOT EXISTS (SELECT 1 FROM branches b WHERE b.node_id = n.id)`);
+    }
+
+    if (hasRelations === 'true') {
+      nodeConditions.push(`EXISTS (SELECT 1 FROM relations r WHERE r.source_id = n.id OR r.target_id = n.id)`);
+    } else if (hasRelations === 'false') {
+      nodeConditions.push(`NOT EXISTS (SELECT 1 FROM relations r WHERE r.source_id = n.id OR r.target_id = n.id)`);
+    }
+
     if (tag) {
       nodes = db.prepare(`
         SELECT n.* FROM nodes n
@@ -841,7 +855,7 @@ app.get('/api/advanced-search', (req, res) => {
       `).all(tag, ...branchValues);
     } else {
       if (nodeConditions.length > 0) {
-        nodes = db.prepare(`SELECT * FROM nodes WHERE ${nodeConditions.join(' AND ')}`).all(...nodeValues);
+        nodes = db.prepare(`SELECT * FROM nodes n WHERE ${nodeConditions.join(' AND ')}`).all(...nodeValues);
       } else {
         nodes = db.prepare('SELECT * FROM nodes').all();
       }
@@ -862,6 +876,459 @@ app.get('/api/advanced-search', (req, res) => {
     }
 
     res.json({ nodes, branches });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+function isDescendant(branchId, targetParentId) {
+  const children = db.prepare('SELECT id FROM branches WHERE parent_branch_id = ?').all(branchId);
+  for (const child of children) {
+    if (child.id === targetParentId) return true;
+    if (isDescendant(child.id, targetParentId)) return true;
+  }
+  return false;
+}
+
+function getMaxOrderIndex(nodeId, parentBranchId) {
+  const result = db.prepare(`
+    SELECT MAX(order_index) as max_index FROM branches 
+    WHERE node_id = ? AND parent_branch_id IS ?
+  `).get(nodeId, parentBranchId);
+  return result.max_index || 0;
+}
+
+app.put('/api/branches/:id/reorder', (req, res) => {
+  const branchId = req.params.id;
+  const { newIndex, targetParentId } = req.body;
+
+  try {
+    const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(branchId);
+    if (!branch) {
+      return res.status(404).json({ error: '分支不存在' });
+    }
+
+    const now = getTimestamp();
+    const nodeId = branch.node_id;
+    const oldParentId = branch.parent_branch_id;
+
+    if (targetParentId !== undefined && targetParentId !== oldParentId) {
+      if (targetParentId !== null) {
+        const targetParent = db.prepare('SELECT * FROM branches WHERE id = ?').get(targetParentId);
+        if (!targetParent) {
+          return res.status(404).json({ error: '目标父分支不存在' });
+        }
+        if (targetParent.node_id !== nodeId) {
+          return res.status(400).json({ error: '只能在同一节点内移动分支' });
+        }
+        if (isDescendant(branchId, targetParentId)) {
+          return res.status(400).json({ error: '无法将分支移动到其子分支下，会造成循环引用' });
+        }
+      }
+
+      const siblings = db.prepare(`
+        SELECT id, order_index FROM branches 
+        WHERE node_id = ? AND parent_branch_id IS ?
+        ORDER BY order_index
+      `).all(nodeId, oldParentId);
+
+      for (let i = 0; i < siblings.length; i++) {
+        if (siblings[i].id === branchId) {
+          for (let j = i + 1; j < siblings.length; j++) {
+            db.prepare('UPDATE branches SET order_index = ? WHERE id = ?').run(j - 1, siblings[j].id);
+          }
+          break;
+        }
+      }
+
+      const targetMaxIndex = getMaxOrderIndex(nodeId, targetParentId);
+      const newOrderIndex = newIndex !== undefined ? Math.min(newIndex, targetMaxIndex + 1) : targetMaxIndex + 1;
+
+      db.prepare(`
+        UPDATE branches SET parent_branch_id = ?, order_index = ?, updated_at = ? 
+        WHERE id = ?
+      `).run(targetParentId, newOrderIndex, now, branchId);
+
+      const targetSiblings = db.prepare(`
+        SELECT id, order_index FROM branches 
+        WHERE node_id = ? AND parent_branch_id IS ? AND id != ?
+        ORDER BY order_index
+      `).all(nodeId, targetParentId, branchId);
+
+      for (let i = 0; i < targetSiblings.length; i++) {
+        const newIdx = i >= newOrderIndex ? i + 1 : i;
+        if (targetSiblings[i].order_index !== newIdx) {
+          db.prepare('UPDATE branches SET order_index = ? WHERE id = ?').run(newIdx, targetSiblings[i].id);
+        }
+      }
+    } else {
+      const siblings = db.prepare(`
+        SELECT id, order_index FROM branches 
+        WHERE node_id = ? AND parent_branch_id IS ?
+        ORDER BY order_index
+      `).all(nodeId, oldParentId);
+
+      let currentIndex = -1;
+      for (let i = 0; i < siblings.length; i++) {
+        if (siblings[i].id === branchId) {
+          currentIndex = i;
+          break;
+        }
+      }
+
+      if (currentIndex === -1 || newIndex === undefined) {
+        return res.json(getBranchById(branchId));
+      }
+
+      const validNewIndex = Math.max(0, Math.min(newIndex, siblings.length - 1));
+      if (validNewIndex === currentIndex) {
+        return res.json(getBranchById(branchId));
+      }
+
+      const removedBranch = siblings.splice(currentIndex, 1)[0];
+      siblings.splice(validNewIndex, 0, removedBranch);
+
+      for (let i = 0; i < siblings.length; i++) {
+        db.prepare('UPDATE branches SET order_index = ?, updated_at = ? WHERE id = ?').run(i, now, siblings[i].id);
+      }
+    }
+
+    const updatedBranch = getBranchById(branchId);
+    res.json(updatedBranch);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/branches/:id/collapse', (req, res) => {
+  const branchId = req.params.id;
+  const { is_collapsed } = req.body;
+
+  try {
+    const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(branchId);
+    if (!branch) {
+      return res.status(404).json({ error: '分支不存在' });
+    }
+
+    const now = getTimestamp();
+    db.prepare('UPDATE branches SET is_collapsed = ?, updated_at = ? WHERE id = ?').run(
+      is_collapsed ? 1 : 0,
+      now,
+      branchId
+    );
+
+    const updatedBranch = getBranchById(branchId);
+    res.json(updatedBranch);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/nodes/:id/position', (req, res) => {
+  const nodeId = req.params.id;
+  const { position_x, position_y } = req.body;
+
+  try {
+    const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+    if (!node) {
+      return res.status(404).json({ error: '节点不存在' });
+    }
+
+    const now = getTimestamp();
+    db.prepare('UPDATE nodes SET position_x = ?, position_y = ?, updated_at = ? WHERE id = ?').run(
+      position_x || 0,
+      position_y || 0,
+      now,
+      nodeId
+    );
+
+    const updatedNode = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+    updatedNode.tags = getTagsForEntity(nodeId, 'node_tags', 'node_id');
+    updatedNode.branches = getBranchesWithTags(nodeId, null);
+    res.json(updatedNode);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/relations', (req, res) => {
+  try {
+    const relations = db.prepare('SELECT * FROM relations ORDER BY created_at').all();
+    res.json(relations);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/nodes/:nodeId/relations', (req, res) => {
+  const nodeId = req.params.nodeId;
+
+  try {
+    const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
+    if (!node) {
+      return res.status(404).json({ error: '节点不存在' });
+    }
+
+    const outgoingRelations = db.prepare(`
+      SELECT r.*, 
+        s.title as source_title, s.date as source_date,
+        t.title as target_title, t.date as target_date
+      FROM relations r
+      JOIN nodes s ON r.source_id = s.id
+      JOIN nodes t ON r.target_id = t.id
+      WHERE r.source_id = ?
+    `).all(nodeId);
+
+    const incomingRelations = db.prepare(`
+      SELECT r.*, 
+        s.title as source_title, s.date as source_date,
+        t.title as target_title, t.date as target_date
+      FROM relations r
+      JOIN nodes s ON r.source_id = s.id
+      JOIN nodes t ON r.target_id = t.id
+      WHERE r.target_id = ?
+    `).all(nodeId);
+
+    res.json({
+      outgoing: outgoingRelations,
+      incoming: incomingRelations
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/relations', (req, res) => {
+  const { source_id, target_id, type = 'compare' } = req.body;
+
+  if (!source_id || !target_id) {
+    return res.status(400).json({ error: 'source_id 和 target_id 为必填项' });
+  }
+
+  if (source_id === target_id) {
+    return res.status(400).json({ error: '不能创建自引用关系' });
+  }
+
+  const validTypes = ['cause', 'effect', 'compare'];
+  if (!validTypes.includes(type)) {
+    return res.status(400).json({ error: 'type 必须是 cause、effect 或 compare' });
+  }
+
+  try {
+    const source = db.prepare('SELECT * FROM nodes WHERE id = ?').get(source_id);
+    const target = db.prepare('SELECT * FROM nodes WHERE id = ?').get(target_id);
+
+    if (!source || !target) {
+      return res.status(404).json({ error: '源节点或目标节点不存在' });
+    }
+
+    const id = uuidv4();
+    const now = getTimestamp();
+
+    db.prepare(`
+      INSERT INTO relations (id, source_id, target_id, type, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(id, source_id, target_id, type, now);
+
+    const newRelation = db.prepare('SELECT * FROM relations WHERE id = ?').get(id);
+    res.status(201).json(newRelation);
+  } catch (err) {
+    if (err.message.includes('UNIQUE constraint')) {
+      return res.status(400).json({ error: '该类型的关系已存在' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/relations/:id', (req, res) => {
+  const relationId = req.params.id;
+
+  try {
+    const relation = db.prepare('SELECT * FROM relations WHERE id = ?').get(relationId);
+    if (!relation) {
+      return res.status(404).json({ error: '关系不存在' });
+    }
+
+    db.prepare('DELETE FROM relations WHERE id = ?').run(relationId);
+    res.json({ message: '关系已删除', id: relationId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/snapshots', (req, res) => {
+  try {
+    const snapshots = db.prepare('SELECT id, name, description, created_at FROM snapshots ORDER BY created_at DESC').all();
+    res.json(snapshots);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/snapshots/:id', (req, res) => {
+  const snapshotId = req.params.id;
+
+  try {
+    const snapshot = db.prepare('SELECT * FROM snapshots WHERE id = ?').get(snapshotId);
+    if (!snapshot) {
+      return res.status(404).json({ error: '快照不存在' });
+    }
+
+    snapshot.data = JSON.parse(snapshot.data);
+    res.json(snapshot);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/snapshots', (req, res) => {
+  const { name, description } = req.body;
+
+  if (!name) {
+    return res.status(400).json({ error: '快照名称为必填项' });
+  }
+
+  try {
+    const nodes = db.prepare('SELECT * FROM nodes ORDER BY date').all();
+    const branches = db.prepare('SELECT * FROM branches').all();
+    const tags = db.prepare('SELECT * FROM tags').all();
+    const nodeTags = db.prepare('SELECT * FROM node_tags').all();
+    const branchTags = db.prepare('SELECT * FROM branch_tags').all();
+    const relations = db.prepare('SELECT * FROM relations').all();
+    const paths = db.prepare('SELECT * FROM paths').all();
+    const pathBranches = db.prepare('SELECT * FROM path_branches').all();
+
+    const data = {
+      nodes,
+      branches,
+      tags,
+      nodeTags,
+      branchTags,
+      relations,
+      paths,
+      pathBranches,
+      version: 1,
+      created_at: getTimestamp()
+    };
+
+    const id = uuidv4();
+    const now = getTimestamp();
+
+    db.prepare(`
+      INSERT INTO snapshots (id, name, description, data, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(id, name, description || '', JSON.stringify(data), now);
+
+    const newSnapshot = db.prepare('SELECT id, name, description, created_at FROM snapshots WHERE id = ?').get(id);
+    res.status(201).json(newSnapshot);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/snapshots/:id/restore', (req, res) => {
+  const snapshotId = req.params.id;
+
+  try {
+    const snapshot = db.prepare('SELECT * FROM snapshots WHERE id = ?').get(snapshotId);
+    if (!snapshot) {
+      return res.status(404).json({ error: '快照不存在' });
+    }
+
+    const data = JSON.parse(snapshot.data);
+
+    db.prepare('DELETE FROM path_branches').run();
+    db.prepare('DELETE FROM paths').run();
+    db.prepare('DELETE FROM relations').run();
+    db.prepare('DELETE FROM branch_tags').run();
+    db.prepare('DELETE FROM node_tags').run();
+    db.prepare('DELETE FROM tags').run();
+    db.prepare('DELETE FROM branches').run();
+    db.prepare('DELETE FROM nodes').run();
+
+    for (const node of data.nodes) {
+      db.prepare(`
+        INSERT INTO nodes (id, title, content, date, is_key_node, position_x, position_y, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        node.id, node.title, node.content, node.date,
+        node.is_key_node || 0,
+        node.position_x || 0,
+        node.position_y || 0,
+        node.created_at, node.updated_at
+      );
+    }
+
+    for (const branch of data.branches) {
+      db.prepare(`
+        INSERT INTO branches (id, node_id, parent_branch_id, title, content, satisfaction, regret, difficulty, order_index, is_collapsed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        branch.id, branch.node_id, branch.parent_branch_id,
+        branch.title, branch.content,
+        branch.satisfaction, branch.regret, branch.difficulty,
+        branch.order_index || 0,
+        branch.is_collapsed || 0,
+        branch.created_at, branch.updated_at
+      );
+    }
+
+    for (const tag of data.tags) {
+      db.prepare('INSERT INTO tags (id, name, color) VALUES (?, ?, ?)').run(
+        tag.id, tag.name, tag.color
+      );
+    }
+
+    for (const nt of data.nodeTags) {
+      db.prepare('INSERT INTO node_tags (node_id, tag_id) VALUES (?, ?)').run(
+        nt.node_id, nt.tag_id
+      );
+    }
+
+    for (const bt of data.branchTags) {
+      db.prepare('INSERT INTO branch_tags (branch_id, tag_id) VALUES (?, ?)').run(
+        bt.branch_id, bt.tag_id
+      );
+    }
+
+    for (const rel of data.relations) {
+      db.prepare(`
+        INSERT INTO relations (id, source_id, target_id, type, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(rel.id, rel.source_id, rel.target_id, rel.type, rel.created_at);
+    }
+
+    for (const path of data.paths) {
+      db.prepare(`
+        INSERT INTO paths (id, name, description, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(path.id, path.name, path.description, path.created_at, path.updated_at);
+    }
+
+    for (const pb of data.pathBranches) {
+      db.prepare(`
+        INSERT INTO path_branches (id, path_id, branch_id, order_index)
+        VALUES (?, ?, ?, ?)
+      `).run(pb.id, pb.path_id, pb.branch_id, pb.order_index);
+    }
+
+    res.json({ message: '快照已恢复', snapshotId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/snapshots/:id', (req, res) => {
+  const snapshotId = req.params.id;
+
+  try {
+    const snapshot = db.prepare('SELECT * FROM snapshots WHERE id = ?').get(snapshotId);
+    if (!snapshot) {
+      return res.status(404).json({ error: '快照不存在' });
+    }
+
+    db.prepare('DELETE FROM snapshots WHERE id = ?').run(snapshotId);
+    res.json({ message: '快照已删除', id: snapshotId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

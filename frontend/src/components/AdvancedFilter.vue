@@ -94,6 +94,72 @@
         </div>
       </div>
 
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">分支</label>
+        <div class="flex items-center space-x-4">
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasBranches" 
+              value=""
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">全部</span>
+          </label>
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasBranches" 
+              value="true"
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">有分支</span>
+          </label>
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasBranches" 
+              value="false"
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">无分支</span>
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">关联关系</label>
+        <div class="flex items-center space-x-4">
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasRelations" 
+              value=""
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">全部</span>
+          </label>
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasRelations" 
+              value="true"
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">有关联</span>
+          </label>
+          <label class="inline-flex items-center">
+            <input 
+              type="radio" 
+              v-model="filters.hasRelations" 
+              value="false"
+              class="text-blue-600 focus:ring-blue-500"
+            >
+            <span class="ml-2 text-sm text-gray-700">无关联</span>
+          </label>
+        </div>
+      </div>
+
       <div class="border-t pt-4">
         <h4 class="text-sm font-medium text-gray-700 mb-3">评分区间</h4>
         
@@ -219,6 +285,8 @@ const defaultFilters = {
   startDate: '',
   endDate: '',
   isKeyNode: '',
+  hasBranches: '',
+  hasRelations: '',
   minSatisfaction: null,
   maxSatisfaction: null,
   minRegret: null,
@@ -236,6 +304,8 @@ const activeFilterCount = computed(() => {
   if (filters.value.startDate) count++
   if (filters.value.endDate) count++
   if (filters.value.isKeyNode) count++
+  if (filters.value.hasBranches) count++
+  if (filters.value.hasRelations) count++
   if (filters.value.minSatisfaction !== null) count++
   if (filters.value.maxSatisfaction !== null) count++
   if (filters.value.minRegret !== null) count++
@@ -260,6 +330,8 @@ async function handleSearch() {
   if (filters.value.startDate) params.startDate = filters.value.startDate
   if (filters.value.endDate) params.endDate = filters.value.endDate
   if (filters.value.isKeyNode) params.isKeyNode = filters.value.isKeyNode
+  if (filters.value.hasBranches) params.hasBranches = filters.value.hasBranches
+  if (filters.value.hasRelations) params.hasRelations = filters.value.hasRelations
   if (filters.value.minSatisfaction !== null) params.minSatisfaction = filters.value.minSatisfaction
   if (filters.value.maxSatisfaction !== null) params.maxSatisfaction = filters.value.maxSatisfaction
   if (filters.value.minRegret !== null) params.minRegret = filters.value.minRegret

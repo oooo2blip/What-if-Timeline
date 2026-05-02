@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { nodesApi, branchesApi, tagsApi, searchApi, pathsApi } from '../api'
+import { nodesApi, branchesApi, tagsApi, searchApi, pathsApi, relationsApi, snapshotsApi } from '../api'
 
 export const useTimelineStore = defineStore('timeline', () => {
   const nodes = ref([])
@@ -15,6 +15,19 @@ export const useTimelineStore = defineStore('timeline', () => {
   const currentPath = ref(null)
   const viewMode = ref('timeline')
   const comparePaths = ref([])
+  
+  const relations = ref([])
+  const currentNodeRelations = ref({ outgoing: [], incoming: [] })
+  const snapshots = ref([])
+  
+  const draggableEnabled = ref(true)
+  const draggedBranch = ref(null)
+  const dragOverBranch = ref(null)
+  
+  const timelineZoom = ref('month')
+  const miniMapVisible = ref(false)
+  
+  const collapsedBranches = ref(new Set())
 
   const sortedNodes = computed(() => {
     return [...nodes.value].sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -431,7 +444,7 @@ export const useTimelineStore = defineStore('timeline', () => {
   }
 
   function setViewMode(mode) {
-    if (['timeline', 'tree', 'path'].includes(mode)) {
+    if (['timeline', 'tree', 'path', 'drag', 'graph'].includes(mode)) {
       viewMode.value = mode
     }
   }
@@ -456,6 +469,259 @@ export const useTimelineStore = defineStore('timeline', () => {
     comparePaths.value = []
   }
 
+  async function reorderBranch(branchId, newIndex, targetParentId) {
+    loading.value = true
+    error.value = null
+    try {
+      const data = { newIndex }
+      if (targetParentId !== undefined) {
+        data.targetParentId = targetParentId
+      }
+      const response = await branchesApi.reorder(branchId, data)
+      await fetchNodes()
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '排序失败'
+      console.error('排序失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function collapseBranch(branchId, isCollapsed) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await branchesApi.collapse(branchId, isCollapsed)
+      if (isCollapsed) {
+        collapsedBranches.value.add(branchId)
+      } else {
+        collapsedBranches.value.delete(branchId)
+      }
+      updateBranchInNodes(nodes.value, response.data)
+      if (currentNode.value) {
+        updateBranchInNodes([currentNode.value], response.data)
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '折叠失败'
+      console.error('折叠失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updateNodePosition(nodeId, position) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await nodesApi.updatePosition(nodeId, position)
+      const index = nodes.value.findIndex(n => n.id === nodeId)
+      if (index !== -1) {
+        nodes.value[index] = response.data
+      }
+      if (currentNode.value?.id === nodeId) {
+        currentNode.value = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新位置失败'
+      console.error('更新位置失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchRelations() {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await relationsApi.getAll()
+      relations.value = response.data
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取关系列表失败'
+      console.error('获取关系列表失败:', err)
+      return []
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchNodeRelations(nodeId) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await nodesApi.getRelations(nodeId)
+      currentNodeRelations.value = response.data
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取节点关系失败'
+      console.error('获取节点关系失败:', err)
+      return { outgoing: [], incoming: [] }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createRelation(sourceId, targetId, type) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await relationsApi.create({
+        source_id: sourceId,
+        target_id: targetId,
+        type
+      })
+      relations.value.push(response.data)
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '创建关系失败'
+      console.error('创建关系失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function deleteRelation(relationId) {
+    loading.value = true
+    error.value = null
+    try {
+      await relationsApi.delete(relationId)
+      relations.value = relations.value.filter(r => r.id !== relationId)
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || '删除关系失败'
+      console.error('删除关系失败:', err)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchSnapshots() {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await snapshotsApi.getAll()
+      snapshots.value = response.data
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取快照列表失败'
+      console.error('获取快照列表失败:', err)
+      return []
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createSnapshot(name, description) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await snapshotsApi.create({ name, description })
+      snapshots.value.unshift(response.data)
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '创建快照失败'
+      console.error('创建快照失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function restoreSnapshot(snapshotId) {
+    loading.value = true
+    error.value = null
+    try {
+      await snapshotsApi.restore(snapshotId)
+      await fetchNodes()
+      await fetchTags()
+      await fetchPaths()
+      await fetchRelations()
+      await fetchSnapshots()
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || '恢复快照失败'
+      console.error('恢复快照失败:', err)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function deleteSnapshot(snapshotId) {
+    loading.value = true
+    error.value = null
+    try {
+      await snapshotsApi.delete(snapshotId)
+      snapshots.value = snapshots.value.filter(s => s.id !== snapshotId)
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || '删除快照失败'
+      console.error('删除快照失败:', err)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  function setDraggedBranch(branch) {
+    draggedBranch.value = branch
+  }
+
+  function setDragOverBranch(branch) {
+    dragOverBranch.value = branch
+  }
+
+  function clearDragState() {
+    draggedBranch.value = null
+    dragOverBranch.value = null
+  }
+
+  function setTimelineZoom(zoom) {
+    if (['year', 'month', 'day'].includes(zoom)) {
+      timelineZoom.value = zoom
+    }
+  }
+
+  function toggleMiniMap() {
+    miniMapVisible.value = !miniMapVisible.value
+  }
+
+  function toggleCollapseBranch(branchId) {
+    if (collapsedBranches.value.has(branchId)) {
+      collapsedBranches.value.delete(branchId)
+    } else {
+      collapsedBranches.value.add(branchId)
+    }
+  }
+
+  function isBranchCollapsed(branchId) {
+    return collapsedBranches.value.has(branchId)
+  }
+
+  function getBranchesByTag(branches, tagName) {
+    const result = []
+    function traverse(branchList) {
+      for (const branch of branchList) {
+        if (branch.tags?.some(t => t.name === tagName)) {
+          result.push(branch)
+        }
+        if (branch.children) {
+          traverse(branch.children)
+        }
+      }
+    }
+    traverse(branches)
+    return result
+  }
+
   return {
     nodes,
     currentNode,
@@ -468,6 +734,15 @@ export const useTimelineStore = defineStore('timeline', () => {
     currentPath,
     viewMode,
     comparePaths,
+    relations,
+    currentNodeRelations,
+    snapshots,
+    draggableEnabled,
+    draggedBranch,
+    dragOverBranch,
+    timelineZoom,
+    miniMapVisible,
+    collapsedBranches,
     sortedNodes,
     fetchNodes,
     fetchNodeById,
@@ -494,6 +769,25 @@ export const useTimelineStore = defineStore('timeline', () => {
     setViewMode,
     setCurrentPath,
     toggleComparePath,
-    clearComparePaths
+    clearComparePaths,
+    reorderBranch,
+    collapseBranch,
+    updateNodePosition,
+    fetchRelations,
+    fetchNodeRelations,
+    createRelation,
+    deleteRelation,
+    fetchSnapshots,
+    createSnapshot,
+    restoreSnapshot,
+    deleteSnapshot,
+    setDraggedBranch,
+    setDragOverBranch,
+    clearDragState,
+    setTimelineZoom,
+    toggleMiniMap,
+    toggleCollapseBranch,
+    isBranchCollapsed,
+    getBranchesByTag
   }
 })

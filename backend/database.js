@@ -86,6 +86,46 @@ function createTables() {
     FOREIGN KEY (path_id) REFERENCES paths (id),
     FOREIGN KEY (branch_id) REFERENCES branches (id)
   )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS relations (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'compare',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (source_id) REFERENCES nodes (id),
+    FOREIGN KEY (target_id) REFERENCES nodes (id),
+    UNIQUE (source_id, target_id, type)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS snapshots (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    data TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  const branchesTable = db.exec("PRAGMA table_info(branches)");
+  const hasOrderIndex = branchesTable.length > 0 && 
+    branchesTable[0].values.some(col => col[1] === 'order_index');
+  if (!hasOrderIndex) {
+    db.run(`ALTER TABLE branches ADD COLUMN order_index INTEGER DEFAULT 0`);
+  }
+
+  const nodesTable = db.exec("PRAGMA table_info(nodes)");
+  const hasPositionX = nodesTable.length > 0 && 
+    nodesTable[0].values.some(col => col[1] === 'position_x');
+  if (!hasPositionX) {
+    db.run(`ALTER TABLE nodes ADD COLUMN position_x REAL DEFAULT 0`);
+    db.run(`ALTER TABLE nodes ADD COLUMN position_y REAL DEFAULT 0`);
+  }
+
+  const hasCollapsed = branchesTable.length > 0 && 
+    branchesTable[0].values.some(col => col[1] === 'is_collapsed');
+  if (!hasCollapsed) {
+    db.run(`ALTER TABLE branches ADD COLUMN is_collapsed INTEGER DEFAULT 0`);
+  }
 }
 
 function getTimestamp() {
@@ -232,7 +272,7 @@ function getTagsForEntity(entityId, tagTable, entityIdColumn) {
 }
 
 function getBranchesWithTags(nodeId, parentBranchId = null) {
-  let query = 'SELECT * FROM branches WHERE node_id = ? AND parent_branch_id IS ? ORDER BY created_at';
+  let query = 'SELECT * FROM branches WHERE node_id = ? AND parent_branch_id IS ? ORDER BY order_index, created_at';
   const result = db.exec(query, [nodeId, parentBranchId]);
   
   if (result.length === 0) return [];
