@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { nodesApi, branchesApi, tagsApi, searchApi, pathsApi, relationsApi, snapshotsApi } from '../api'
+import { nodesApi, branchesApi, tagsApi, searchApi, pathsApi, relationsApi, snapshotsApi, groupsApi, batchApi } from '../api'
 
 export const useTimelineStore = defineStore('timeline', () => {
   const nodes = ref([])
@@ -28,6 +28,12 @@ export const useTimelineStore = defineStore('timeline', () => {
   const miniMapVisible = ref(false)
   
   const collapsedBranches = ref(new Set())
+
+  const groups = ref([])
+
+  const historyStack = ref([])
+  const historyIndex = ref(-1)
+  const MAX_HISTORY_SIZE = 50
 
   const sortedNodes = computed(() => {
     return [...nodes.value].sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -725,6 +731,257 @@ export const useTimelineStore = defineStore('timeline', () => {
     return result
   }
 
+  async function updateNodeStyle(nodeId, style) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await nodesApi.update(nodeId, style)
+      const index = nodes.value.findIndex(n => n.id === nodeId)
+      if (index !== -1) {
+        nodes.value[index] = response.data
+      }
+      if (currentNode.value?.id === nodeId) {
+        currentNode.value = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新节点样式失败'
+      console.error('更新节点样式失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updateRelationType(relationId, type) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await relationsApi.update(relationId, { type })
+      const index = relations.value.findIndex(r => r.id === relationId)
+      if (index !== -1) {
+        relations.value[index] = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新关系类型失败'
+      console.error('更新关系类型失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchGroups() {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await groupsApi.getAll()
+      groups.value = response.data
+      return groups.value
+    } catch (err) {
+      error.value = err.response?.data?.error || '获取分组列表失败'
+      console.error('获取分组列表失败:', err)
+      return []
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createGroup(data) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await groupsApi.create(data)
+      groups.value.push(response.data)
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '创建分组失败'
+      console.error('创建分组失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updateGroup(groupId, data) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await groupsApi.update(groupId, data)
+      const index = groups.value.findIndex(g => g.id === groupId)
+      if (index !== -1) {
+        groups.value[index] = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '更新分组失败'
+      console.error('更新分组失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function deleteGroup(groupId) {
+    loading.value = true
+    error.value = null
+    try {
+      await groupsApi.delete(groupId)
+      groups.value = groups.value.filter(g => g.id !== groupId)
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || '删除分组失败'
+      console.error('删除分组失败:', err)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function addNodesToGroup(groupId, nodeIds) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await groupsApi.addNodes(groupId, nodeIds)
+      const index = groups.value.findIndex(g => g.id === groupId)
+      if (index !== -1) {
+        groups.value[index] = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '添加节点到分组失败'
+      console.error('添加节点到分组失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function removeNodesFromGroup(groupId, nodeIds) {
+    loading.value = true
+    error.value = null
+    try {
+      const response = await groupsApi.removeNodes(groupId, nodeIds)
+      const index = groups.value.findIndex(g => g.id === groupId)
+      if (index !== -1) {
+        groups.value[index] = response.data
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '从分组移除节点失败'
+      console.error('从分组移除节点失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function batchDeleteNodes(nodeIds) {
+    if (!nodeIds || nodeIds.length === 0) return false
+    
+    loading.value = true
+    error.value = null
+    try {
+      const response = await batchApi.deleteNodes(nodeIds)
+      nodes.value = nodes.value.filter(n => !nodeIds.includes(n.id))
+      relations.value = relations.value.filter(
+        r => !nodeIds.includes(r.source_id) && !nodeIds.includes(r.target_id)
+      )
+      for (const group of groups.value) {
+        group.node_ids = group.node_ids?.filter(id => !nodeIds.includes(id)) || []
+      }
+      if (currentNode.value && nodeIds.includes(currentNode.value.id)) {
+        currentNode.value = null
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '批量删除节点失败'
+      console.error('批量删除节点失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function batchUpdateNodesTags(nodeIds, tags) {
+    if (!nodeIds || nodeIds.length === 0) return false
+    
+    loading.value = true
+    error.value = null
+    try {
+      const response = await batchApi.updateNodesTags(nodeIds, tags)
+      if (response.data && response.data.nodes) {
+        for (const updatedNode of response.data.nodes) {
+          const index = nodes.value.findIndex(n => n.id === updatedNode.id)
+          if (index !== -1) {
+            nodes.value[index].tags = updatedNode.tags
+          }
+          if (currentNode.value?.id === updatedNode.id) {
+            currentNode.value.tags = updatedNode.tags
+          }
+        }
+      }
+      return response.data
+    } catch (err) {
+      error.value = err.response?.data?.error || '批量更新标签失败'
+      console.error('批量更新标签失败:', err)
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
+  function saveToHistory(action) {
+    if (historyIndex.value < historyStack.value.length - 1) {
+      historyStack.value = historyStack.value.slice(0, historyIndex.value + 1)
+    }
+    
+    historyStack.value.push(action)
+    
+    if (historyStack.value.length > MAX_HISTORY_SIZE) {
+      historyStack.value.shift()
+    } else {
+      historyIndex.value++
+    }
+  }
+
+  function canUndo() {
+    return historyIndex.value >= 0
+  }
+
+  function canRedo() {
+    return historyIndex.value < historyStack.value.length - 1
+  }
+
+  async function undo() {
+    if (!canUndo()) return null
+    
+    const action = historyStack.value[historyIndex.value]
+    historyIndex.value--
+    
+    if (action.type === 'createSnapshot' && action.snapshotId) {
+      await restoreSnapshot(action.snapshotId)
+      return action
+    }
+    
+    return action
+  }
+
+  async function redo() {
+    if (!canRedo()) return null
+    
+    historyIndex.value++
+    const action = historyStack.value[historyIndex.value]
+    
+    if (action.type === 'createSnapshot' && action.snapshotId) {
+      await restoreSnapshot(action.snapshotId)
+      return action
+    }
+    
+    return action
+  }
+
   return {
     nodes,
     currentNode,
@@ -746,6 +1003,10 @@ export const useTimelineStore = defineStore('timeline', () => {
     timelineZoom,
     miniMapVisible,
     collapsedBranches,
+    groups,
+    historyStack,
+    historyIndex,
+    MAX_HISTORY_SIZE,
     sortedNodes,
     fetchNodes,
     fetchNodeById,
@@ -791,6 +1052,21 @@ export const useTimelineStore = defineStore('timeline', () => {
     toggleMiniMap,
     toggleCollapseBranch,
     isBranchCollapsed,
-    getBranchesByTag
+    getBranchesByTag,
+    updateNodeStyle,
+    updateRelationType,
+    fetchGroups,
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    addNodesToGroup,
+    removeNodesFromGroup,
+    batchDeleteNodes,
+    batchUpdateNodesTags,
+    saveToHistory,
+    canUndo,
+    canRedo,
+    undo,
+    redo
   }
 })

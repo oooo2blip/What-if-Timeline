@@ -8,9 +8,8 @@
     @mouseup="handleCanvasMouseUp"
     @mouseleave="handleCanvasMouseUp"
     @wheel="handleWheel"
-    @touchstart="handleTouchStart"
-    @touchmove="handleTouchMove"
-    @touchend="handleTouchEnd"
+    @keydown="handleKeyDown"
+    tabindex="0"
   >
     <div class="absolute top-2 right-2 z-20 flex flex-col gap-2">
       <div class="bg-white rounded-lg shadow p-3">
@@ -60,9 +59,9 @@
       
       <div class="bg-white rounded-lg shadow p-3">
         <h3 class="text-sm font-medium text-gray-700 mb-2">创建关系</h3>
-        <div v-if="selectedNodes.length === 2" class="space-y-2">
-          <p class="text-xs text-gray-600">已选择 2 个节点，选择关系类型：</p>
-          <div class="flex gap-1">
+        <div v-if="selectedNodeIds.length >= 2" class="space-y-2">
+          <p class="text-xs text-gray-600">已选择 {{ selectedNodeIds.length }} 个节点</p>
+          <div v-if="connectionStartNode && connectionStartNode.id !== selectedNodeIds[selectedNodeIds.length - 1]" class="flex gap-1">
             <button 
               @click="createRelation('cause')"
               class="px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors"
@@ -90,7 +89,31 @@
           </button>
         </div>
         <div v-else class="text-xs text-gray-500">
-          点击两个节点来创建关系
+          按住Shift点击选择多个节点
+        </div>
+      </div>
+
+      <div class="bg-white rounded-lg shadow p-3" v-if="selectedNodeIds.length > 0">
+        <h3 class="text-sm font-medium text-gray-700 mb-2">批量操作 ({{ selectedNodeIds.length }})</h3>
+        <div class="space-y-2">
+          <button 
+            @click="showBatchDeleteModal = true"
+            class="w-full px-2 py-1.5 text-xs bg-red-500 text-white rounded hover:bg-red-600 transition-colors"
+          >
+            删除选中
+          </button>
+          <button 
+            @click="showBatchTagModal = true"
+            class="w-full px-2 py-1.5 text-xs bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors"
+          >
+            设置标签
+          </button>
+          <button 
+            @click="showCreateGroupModal = true"
+            class="w-full px-2 py-1.5 text-xs bg-purple-500 text-white rounded hover:bg-purple-600 transition-colors"
+          >
+            创建分组
+          </button>
         </div>
       </div>
 
@@ -105,6 +128,17 @@
         <p class="text-xs text-gray-500 mt-2 text-center">
           使用力导向算法自动排列节点
         </p>
+      </div>
+
+      <div class="bg-white rounded-lg shadow p-3">
+        <h3 class="text-sm font-medium text-gray-700 mb-2">快捷键</h3>
+        <div class="text-xs text-gray-500 space-y-1">
+          <div>Delete: 删除选中</div>
+          <div>Ctrl+Z: 撤销</div>
+          <div>Ctrl+Y: 重做</div>
+          <div>Ctrl+滚轮: 缩放</div>
+          <div>Shift+点击: 多选</div>
+        </div>
       </div>
     </div>
 
@@ -129,6 +163,48 @@
         </marker>
       </defs>
 
+      <g v-for="group in displayGroups" :key="'group-bg-' + group.id">
+        <rect 
+          v-if="!group.is_collapsed && group.bounds"
+          :x="group.bounds.minX - 20"
+          :y="group.bounds.minY - 30"
+          :width="group.bounds.maxX - group.bounds.minX + 40"
+          :height="group.bounds.maxY - group.bounds.minY + 60"
+          :fill="group.color + '15'"
+          :stroke="group.color"
+          stroke-width="2"
+          rx="8"
+          class="group-background"
+          :class="{ 'group-collapsed': group.is_collapsed }"
+          @click="toggleGroupCollapse(group)"
+          style="cursor: pointer;"
+        />
+        <text 
+          v-if="!group.is_collapsed && group.bounds"
+          :x="group.bounds.minX - 15"
+          :y="group.bounds.minY - 38"
+          :fill="group.color"
+          font-size="12"
+          font-weight="bold"
+          class="group-label"
+        >
+          {{ group.name }} ({{ group.node_ids?.length || 0 }})
+        </text>
+      </g>
+
+      <line 
+        v-for="(line, index) in alignmentLines"
+        :key="'align-' + index"
+        :x1="line.x1"
+        :y1="line.y1"
+        :x2="line.x2"
+        :y2="line.y2"
+        stroke="#EF4444"
+        stroke-width="1"
+        stroke-dasharray="5,5"
+        class="alignment-line"
+      />
+
       <g 
         v-for="relation in allRelations" 
         :key="relation.id"
@@ -141,7 +217,19 @@
         @mouseleave="unhoverRelation"
         @click="showRelationDetail(relation)"
       >
+        <path 
+          v-if="useCurvedLines"
+          :d="getCurvePath(relation)"
+          :stroke="getRelationColor(relation.type)"
+          :stroke-width="hoveredRelation?.id === relation.id ? 5 : 3"
+          :marker-end="`url(#arrow-${relation.type})`"
+          :opacity="hoveredRelation?.id === relation.id ? 1 : 0.6"
+          fill="none"
+          class="transition-all duration-200"
+          style="pointer-events: stroke;"
+        />
         <line 
+          v-else
           :x1="getNodeX(relation.source_id)" 
           :y1="getNodeY(relation.source_id)" 
           :x2="getNodeX(relation.target_id)" 
@@ -163,6 +251,19 @@
           style="pointer-events: stroke; cursor: pointer;"
         />
       </g>
+
+      <rect 
+        v-if="isBoxSelecting"
+        :x="Math.min(boxSelectStart.x, boxSelectEnd.x)"
+        :y="Math.min(boxSelectStart.y, boxSelectEnd.y)"
+        :width="Math.abs(boxSelectEnd.x - boxSelectStart.x)"
+        :height="Math.abs(boxSelectEnd.y - boxSelectStart.y)"
+        fill="rgba(59, 130, 246, 0.1)"
+        stroke="#3B82F6"
+        stroke-width="1"
+        stroke-dasharray="4,4"
+        class="box-selection"
+      />
     </svg>
 
     <div 
@@ -177,24 +278,28 @@
         :style="{
           left: `${getNodeX(node.id) + pan.x}px`,
           top: `${getNodeY(node.id) + pan.y}px`,
-          transform: `translate(-50%, -50%) scale(${scale})`,
+          transform: `translate(-50%, -50%) scale(${scale * getNodeScale(node)})`,
           transformOrigin: 'center center',
-          zIndex: selectedNodes.includes(node.id) ? 20 : 10
+          zIndex: selectedNodeIds.includes(node.id) ? 20 : 10
         }"
         :class="{
-          'ring-2 ring-blue-500': selectedNodes.includes(node.id),
-          'ring-2 ring-yellow-500': isDragging && draggingNode?.id === node.id
+          'ring-2 ring-blue-500': selectedNodeIds.includes(node.id),
+          'ring-2 ring-yellow-500': isDragging && draggingNodeIds.includes(node.id),
+          'dragging': isDragging && draggingNodeIds.includes(node.id)
         }"
         @mousedown="startDrag($event, node)"
-        @touchstart="startDrag($event, node)"
-        @click="handleNodeClick(node)"
+        @click="handleNodeClick(node, $event)"
       >
         <div 
           class="bg-white rounded-lg shadow-lg border-2 min-w-48"
           :class="[
             node.is_key_node ? 'border-amber-400' : 'border-gray-200',
-            selectedNodes.includes(node.id) ? 'border-blue-500' : ''
+            selectedNodeIds.includes(node.id) ? 'border-blue-500' : ''
           ]"
+          :style="{
+            borderLeftColor: node.color || '#3B82F6',
+            borderLeftWidth: '4px'
+          }"
         >
           <div class="p-3">
             <div class="flex justify-between items-start">
@@ -244,6 +349,12 @@
                 查看
               </button>
               <button 
+                @click.stop="showNodeStyleModal = true; editingNode = node"
+                class="px-2 py-1 text-xs text-purple-600 hover:bg-purple-50 rounded transition-colors"
+              >
+                样式
+              </button>
+              <button 
                 @click.stop="$emit('edit-node', node)"
                 class="px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 rounded transition-colors"
               >
@@ -290,12 +401,14 @@
         <div class="space-y-4">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">关系类型</label>
-            <span 
-              class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium"
-              :class="getRelationBadgeClass(selectedRelation?.type)"
+            <select 
+              v-model="editingRelationType"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              {{ getRelationTypeLabel(selectedRelation?.type) }}
-            </span>
+              <option value="cause">因果</option>
+              <option value="effect">影响</option>
+              <option value="compare">对比</option>
+            </select>
           </div>
           
           <div>
@@ -312,6 +425,19 @@
             <label class="block text-sm font-medium text-gray-700 mb-1">创建时间</label>
             <p class="text-gray-600">{{ selectedRelation ? formatDateTime(selectedRelation.created_at) : '' }}</p>
           </div>
+
+          <div class="flex items-center gap-3">
+            <label class="block text-sm font-medium text-gray-700">连线样式</label>
+            <button 
+              @click="useCurvedLines = !useCurvedLines"
+              :class="[
+                'px-3 py-1 text-sm rounded transition-colors',
+                useCurvedLines ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700'
+              ]"
+            >
+              {{ useCurvedLines ? '曲线' : '直线' }}
+            </button>
+          </div>
         </div>
         
         <div class="flex justify-between items-center mt-6 pt-4 border-t">
@@ -321,12 +447,20 @@
           >
             删除关系
           </button>
-          <button 
-            @click="showRelationDetailModal = false"
-            class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-lg transition-colors"
-          >
-            关闭
-          </button>
+          <div class="flex gap-2">
+            <button 
+              @click="showRelationDetailModal = false"
+              class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-lg transition-colors"
+            >
+              取消
+            </button>
+            <button 
+              @click="saveRelationType"
+              class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors"
+            >
+              保存
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -358,11 +492,171 @@
         </div>
       </div>
     </div>
+
+    <div 
+      v-if="showBatchDeleteModal"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showBatchDeleteModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">确认批量删除</h3>
+        <p class="text-gray-600 mb-6">
+          确定要删除选中的 {{ selectedNodeIds.length }} 个节点吗？此操作不可撤销。
+        </p>
+        <div class="flex justify-end gap-3">
+          <button 
+            @click="showBatchDeleteModal = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="executeBatchDelete"
+            :disabled="store.loading"
+            class="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white rounded-lg transition-colors"
+          >
+            {{ store.loading ? '删除中...' : '确认删除' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="showBatchTagModal"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showBatchTagModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">设置标签</h3>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-gray-700 mb-2">输入标签（用逗号分隔）</label>
+          <input 
+            v-model="batchTagInput"
+            type="text"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="例如: 工作, 重要, 待办"
+          />
+        </div>
+        <div class="flex justify-end gap-3">
+          <button 
+            @click="showBatchTagModal = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="executeBatchTagUpdate"
+            :disabled="store.loading"
+            class="px-4 py-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 text-white rounded-lg transition-colors"
+          >
+            确认设置
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="showCreateGroupModal"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showCreateGroupModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">创建分组</h3>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">分组名称</label>
+            <input 
+              v-model="newGroupName"
+              type="text"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="输入分组名称"
+            />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">分组颜色</label>
+            <input 
+              v-model="newGroupColor"
+              type="color"
+              class="w-full h-10 border border-gray-300 rounded-md cursor-pointer"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end gap-3 mt-6">
+          <button 
+            @click="showCreateGroupModal = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="executeCreateGroup"
+            :disabled="store.loading || !newGroupName"
+            class="px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-400 text-white rounded-lg transition-colors"
+          >
+            创建分组
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div 
+      v-if="showNodeStyleModal && editingNode"
+      class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+      @click.self="showNodeStyleModal = false"
+    >
+      <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">节点样式 - {{ editingNode.title }}</h3>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">节点颜色</label>
+            <input 
+              v-model="nodeStyleColor"
+              type="color"
+              class="w-full h-10 border border-gray-300 rounded-md cursor-pointer"
+            />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">节点大小</label>
+            <div class="flex items-center gap-3">
+              <input 
+                v-model.number="nodeStyleSize"
+                type="range"
+                min="0.5"
+                max="2"
+                step="0.1"
+                class="flex-1"
+              />
+              <span class="text-sm text-gray-600 w-12 text-right">{{ Math.round(nodeStyleSize * 100) }}%</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-3 mt-6">
+          <button 
+            @click="showNodeStyleModal = false"
+            class="px-4 py-2 text-gray-600 hover:text-gray-800 transition-colors"
+          >
+            取消
+          </button>
+          <button 
+            @click="resetNodeStyle"
+            class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
+          >
+            重置
+          </button>
+          <button 
+            @click="saveNodeStyle"
+            class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors"
+          >
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useTimelineStore } from '../stores/timelineStore'
 
 const store = useTimelineStore()
@@ -375,17 +669,21 @@ const props = defineProps({
   relations: {
     type: Array,
     default: () => []
+  },
+  groups: {
+    type: Array,
+    default: () => []
   }
 })
 
-const emit = defineEmits(['view-node', 'edit-node'])
+const emit = defineEmits(['view-node', 'edit-node', 'group-change'])
 
 const graphContainer = ref(null)
 const svgRef = ref(null)
 
-const selectedNodes = ref([])
+const selectedNodeIds = ref([])
+const draggingNodeIds = ref([])
 const isDragging = ref(false)
-const draggingNode = ref(null)
 const dragOffset = ref({ x: 0, y: 0 })
 
 const scale = ref(1)
@@ -396,13 +694,37 @@ const panStart = ref({ x: 0, y: 0 })
 const hoveredRelation = ref(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 const selectedRelation = ref(null)
+const editingRelationType = ref('compare')
 const showRelationDetailModal = ref(false)
 const showDeleteConfirm = ref(false)
 
 const isLayoutRunning = ref(false)
 
 const nodePositions = ref({})
-const nodeVelocities = ref({})
+
+const isBoxSelecting = ref(false)
+const boxSelectStart = ref({ x: 0, y: 0 })
+const boxSelectEnd = ref({ x: 0, y: 0 })
+
+const alignmentLines = ref([])
+const SNAP_DISTANCE = 10
+
+const useCurvedLines = ref(false)
+
+const showBatchDeleteModal = ref(false)
+const showBatchTagModal = ref(false)
+const batchTagInput = ref('')
+
+const showCreateGroupModal = ref(false)
+const newGroupName = ref('')
+const newGroupColor = ref('#8B5CF6')
+
+const showNodeStyleModal = ref(false)
+const editingNode = ref(null)
+const nodeStyleColor = ref('#3B82F6')
+const nodeStyleSize = ref(1)
+
+const connectionStartNode = ref(null)
 
 const displayNodes = computed(() => {
   return props.nodes.map((node, index) => ({
@@ -414,6 +736,26 @@ const displayNodes = computed(() => {
 
 const allRelations = computed(() => {
   return props.relations || []
+})
+
+const displayGroups = computed(() => {
+  const groups = props.groups || []
+  return groups.map(group => {
+    const enrichedGroup = { ...group }
+    const nodesInGroup = props.nodes.filter(n => group.node_ids?.includes(n.id))
+    
+    if (nodesInGroup.length > 0) {
+      const positions = nodesInGroup.map(n => nodePositions.value[n.id] || { x: 0, y: 0 })
+      enrichedGroup.bounds = {
+        minX: Math.min(...positions.map(p => p.x)),
+        minY: Math.min(...positions.map(p => p.y)),
+        maxX: Math.max(...positions.map(p => p.x)),
+        maxY: Math.max(...positions.map(p => p.y))
+      }
+    }
+    
+    return enrichedGroup
+  })
 })
 
 function getNodePosition(nodeId, index) {
@@ -452,6 +794,10 @@ function getNodeTitle(nodeId) {
   return node?.title || '未知节点'
 }
 
+function getNodeScale(node) {
+  return node.size || 1
+}
+
 function getRelationColor(type) {
   switch (type) {
     case 'cause': return '#3B82F6'
@@ -470,13 +816,26 @@ function getRelationTypeLabel(type) {
   }
 }
 
-function getRelationBadgeClass(type) {
-  switch (type) {
-    case 'cause': return 'bg-blue-100 text-blue-800'
-    case 'effect': return 'bg-green-100 text-green-800'
-    case 'compare': return 'bg-purple-100 text-purple-800'
-    default: return 'bg-gray-100 text-gray-800'
-  }
+function getCurvePath(relation) {
+  const x1 = getNodeX(relation.source_id)
+  const y1 = getNodeY(relation.source_id)
+  const x2 = getNodeX(relation.target_id)
+  const y2 = getNodeY(relation.target_id)
+  
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const dist = Math.sqrt(dx * dx + dy * dy) || 1
+  
+  const midX = (x1 + x2) / 2
+  const midY = (y1 + y2) / 2
+  
+  const offsetX = -dy / dist * 50
+  const offsetY = dx / dist * 50
+  
+  const cpX = midX + offsetX
+  const cpY = midY + offsetY
+  
+  return `M ${x1} ${y1} Q ${cpX} ${cpY} ${x2} ${y2}`
 }
 
 function formatDate(dateStr) {
@@ -500,31 +859,23 @@ function countTotalBranches(branches) {
   return count
 }
 
-function handleNodeClick(node) {
-  if (isDragging.value) return
+function handleNodeClick(node, event) {
+  if (isDragging.value || isBoxSelecting.value) return
   
-  if (selectedNodes.value.includes(node.id)) {
-    selectedNodes.value = selectedNodes.value.filter(id => id !== node.id)
-  } else {
-    if (selectedNodes.value.length >= 2) {
-      selectedNodes.value.shift()
+  if (event.shiftKey) {
+    if (selectedNodeIds.value.includes(node.id)) {
+      selectedNodeIds.value = selectedNodeIds.value.filter(id => id !== node.id)
+    } else {
+      selectedNodeIds.value.push(node.id)
     }
-    selectedNodes.value.push(node.id)
+  } else {
+    selectedNodeIds.value = [node.id]
   }
 }
 
 function clearSelection() {
-  selectedNodes.value = []
-}
-
-async function createRelation(type) {
-  if (selectedNodes.value.length !== 2) return
-  
-  const sourceId = selectedNodes.value[0]
-  const targetId = selectedNodes.value[1]
-  
-  await store.createRelation(sourceId, targetId, type)
-  clearSelection()
+  selectedNodeIds.value = []
+  connectionStartNode.value = null
 }
 
 function hoverRelation(relation) {
@@ -537,6 +888,7 @@ function unhoverRelation() {
 
 function showRelationDetail(relation) {
   selectedRelation.value = relation
+  editingRelationType.value = relation.type
   showRelationDetailModal.value = true
 }
 
@@ -555,6 +907,13 @@ async function executeDeleteRelation() {
   }
 }
 
+async function saveRelationType() {
+  if (!selectedRelation.value) return
+  
+  await store.updateRelationType(selectedRelation.value.id, editingRelationType.value)
+  showRelationDetailModal.value = false
+}
+
 function getEventClient(event) {
   if (event.touches && event.touches.length > 0) {
     return { x: event.touches[0].clientX, y: event.touches[0].clientY }
@@ -563,30 +922,48 @@ function getEventClient(event) {
 }
 
 function handleCanvasMouseDown(event) {
-  if (event.target === svgRef.value || event.target === graphContainer.value) {
-    const client = getEventClient(event)
-    isPanning.value = true
-    panStart.value = {
-      x: client.x - pan.value.x,
-      y: client.y - pan.value.y
+  const client = getEventClient(event)
+  
+  if (event.target === svgRef.value || event.target === graphContainer.value || event.target.classList.contains('graph-view')) {
+    if (event.shiftKey) {
+      isBoxSelecting.value = true
+      boxSelectStart.value = {
+        x: (client.x - pan.value.x) / scale.value,
+        y: (client.y - pan.value.y) / scale.value
+      }
+      boxSelectEnd.value = { ...boxSelectStart.value }
+      event.preventDefault()
+    } else if (event.button === 0 && !event.shiftKey) {
+      isPanning.value = true
+      panStart.value = {
+        x: client.x - pan.value.x,
+        y: client.y - pan.value.y
+      }
+      event.preventDefault()
     }
-    event.preventDefault()
   }
 }
 
 function handleCanvasMouseMove(event) {
+  const client = getEventClient(event)
+  
   if (isPanning.value) {
-    const client = getEventClient(event)
     pan.value = {
       x: client.x - panStart.value.x,
       y: client.y - panStart.value.y
     }
   }
   
+  if (isBoxSelecting.value) {
+    boxSelectEnd.value = {
+      x: (client.x - pan.value.x) / scale.value,
+      y: (client.y - pan.value.y) / scale.value
+    }
+  }
+  
   if (hoveredRelation.value) {
     const rect = graphContainer.value?.getBoundingClientRect()
     if (rect) {
-      const client = getEventClient(event)
       hoverPosition.value = {
         x: client.x - rect.left,
         y: client.y - rect.top
@@ -595,13 +972,35 @@ function handleCanvasMouseMove(event) {
   }
 }
 
-function handleCanvasMouseUp() {
+function handleCanvasMouseUp(event) {
+  if (isBoxSelecting.value) {
+    const minX = Math.min(boxSelectStart.value.x, boxSelectEnd.value.x)
+    const maxX = Math.max(boxSelectStart.value.x, boxSelectEnd.value.x)
+    const minY = Math.min(boxSelectStart.value.y, boxSelectEnd.value.y)
+    const maxY = Math.max(boxSelectStart.value.y, boxSelectEnd.value.y)
+    
+    const selectedInBox = []
+    for (const node of displayNodes.value) {
+      const x = getNodeX(node.id)
+      const y = getNodeY(node.id)
+      if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
+        selectedInBox.push(node.id)
+      }
+    }
+    
+    if (selectedInBox.length > 0) {
+      selectedNodeIds.value = [...new Set([...selectedNodeIds.value, ...selectedInBox])]
+    }
+  }
+  
   isPanning.value = false
+  isBoxSelecting.value = false
 }
 
 function handleWheel(event) {
   event.preventDefault()
   
+  const isCtrlPressed = event.ctrlKey || event.metaKey
   const delta = event.deltaY > 0 ? 0.9 : 1.1
   const newScale = Math.max(0.3, Math.min(3, scale.value * delta))
   
@@ -632,36 +1031,6 @@ function resetView() {
   pan.value = { x: 0, y: 0 }
 }
 
-let lastTouchDistance = 0
-
-function handleTouchStart(event) {
-  if (event.touches.length === 2) {
-    const dx = event.touches[0].clientX - event.touches[1].clientX
-    const dy = event.touches[0].clientY - event.touches[1].clientY
-    lastTouchDistance = Math.sqrt(dx * dx + dy * dy)
-  }
-}
-
-function handleTouchMove(event) {
-  if (event.touches.length === 2) {
-    event.preventDefault()
-    const dx = event.touches[0].clientX - event.touches[1].clientX
-    const dy = event.touches[0].clientY - event.touches[1].clientY
-    const distance = Math.sqrt(dx * dx + dy * dy)
-    
-    if (lastTouchDistance > 0) {
-      const delta = distance / lastTouchDistance
-      scale.value = Math.max(0.3, Math.min(3, scale.value * delta))
-    }
-    
-    lastTouchDistance = distance
-  }
-}
-
-function handleTouchEnd() {
-  lastTouchDistance = 0
-}
-
 function startDrag(event, node) {
   event.preventDefault()
   event.stopPropagation()
@@ -679,17 +1048,22 @@ function startDrag(event, node) {
     y: client.y - screenNodeY
   }
   
-  draggingNode.value = node
+  if (selectedNodeIds.value.includes(node.id)) {
+    draggingNodeIds.value = [...selectedNodeIds.value]
+  } else {
+    selectedNodeIds.value = [node.id]
+    draggingNodeIds.value = [node.id]
+  }
+  
   isDragging.value = true
+  alignmentLines.value = []
   
   document.addEventListener('mousemove', handleDragMove)
   document.addEventListener('mouseup', handleDragEnd)
-  document.addEventListener('touchmove', handleDragMove, { passive: false })
-  document.addEventListener('touchend', handleDragEnd)
 }
 
 function handleDragMove(event) {
-  if (!isDragging.value || !draggingNode.value) return
+  if (!isDragging.value || draggingNodeIds.value.length === 0) return
   
   if (event.cancelable) {
     event.preventDefault()
@@ -703,28 +1077,104 @@ function handleDragMove(event) {
   const canvasX = (screenX - pan.value.x) / scale.value
   const canvasY = (screenY - pan.value.y) / scale.value
   
-  const nodeId = draggingNode.value.id
-  nodePositions.value[nodeId] = {
-    x: canvasX,
-    y: canvasY
+  const primaryNodeId = draggingNodeIds.value[0]
+  const primaryNode = displayNodes.value.find(n => n.id === primaryNodeId)
+  const originalPrimaryX = getNodeX(primaryNodeId)
+  const originalPrimaryY = getNodeY(primaryNodeId)
+  
+  const dx = canvasX - originalPrimaryX
+  const dy = canvasY - originalPrimaryY
+  
+  const newPositions = {}
+  for (const nodeId of draggingNodeIds.value) {
+    const originalX = getNodeX(nodeId)
+    const originalY = getNodeY(nodeId)
+    newPositions[nodeId] = {
+      x: originalX + dx,
+      y: originalY + dy
+    }
+  }
+  
+  alignmentLines.value = calculateAlignmentLines(primaryNodeId, newPositions)
+  
+  let snapDx = 0
+  let snapDy = 0
+  
+  for (const line of alignmentLines.value) {
+    if (line.type === 'horizontal' && Math.abs(line.y - newPositions[primaryNodeId].y) < SNAP_DISTANCE) {
+      snapDy = line.y - newPositions[primaryNodeId].y
+    }
+    if (line.type === 'vertical' && Math.abs(line.x - newPositions[primaryNodeId].x) < SNAP_DISTANCE) {
+      snapDx = line.x - newPositions[primaryNodeId].x
+    }
+  }
+  
+  for (const nodeId of draggingNodeIds.value) {
+    nodePositions.value[nodeId] = {
+      x: newPositions[nodeId].x + snapDx,
+      y: newPositions[nodeId].y + snapDy
+    }
   }
 }
 
+function calculateAlignmentLines(movingNodeId, newPositions) {
+  const lines = []
+  const otherNodes = displayNodes.value.filter(n => !draggingNodeIds.value.includes(n.id))
+  
+  const movingNodePos = newPositions[movingNodeId]
+  
+  for (const otherNode of otherNodes) {
+    const otherX = getNodeX(otherNode.id)
+    const otherY = getNodeY(otherNode.id)
+    
+    if (Math.abs(movingNodePos.x - otherX) < SNAP_DISTANCE * 3) {
+      lines.push({
+        type: 'vertical',
+        x: otherX,
+        y1: Math.min(movingNodePos.y, otherY) - 100,
+        y2: Math.max(movingNodePos.y, otherY) + 100
+      })
+    }
+    
+    if (Math.abs(movingNodePos.y - otherY) < SNAP_DISTANCE * 3) {
+      lines.push({
+        type: 'horizontal',
+        y: otherY,
+        x1: Math.min(movingNodePos.x, otherX) - 100,
+        x2: Math.max(movingNodePos.x, otherX) + 100
+      })
+    }
+  }
+  
+  return lines
+}
+
 async function handleDragEnd() {
-  if (draggingNode.value) {
-    await store.updateNodePosition(draggingNode.value.id, {
-      position_x: nodePositions.value[draggingNode.value.id]?.x || draggingNode.value.position_x,
-      position_y: nodePositions.value[draggingNode.value.id]?.y || draggingNode.value.position_y
+  alignmentLines.value = []
+  
+  for (const nodeId of draggingNodeIds.value) {
+    await store.updateNodePosition(nodeId, {
+      position_x: nodePositions.value[nodeId]?.x || getNodeX(nodeId),
+      position_y: nodePositions.value[nodeId]?.y || getNodeY(nodeId)
     })
   }
   
   isDragging.value = false
-  draggingNode.value = null
+  draggingNodeIds.value = []
   
   document.removeEventListener('mousemove', handleDragMove)
   document.removeEventListener('mouseup', handleDragEnd)
-  document.removeEventListener('touchmove', handleDragMove)
-  document.removeEventListener('touchend', handleDragEnd)
+}
+
+async function createRelation(type) {
+  if (selectedNodeIds.value.length < 2) return
+  
+  const sourceId = selectedNodeIds.value[0]
+  const targetId = selectedNodeIds.value[selectedNodeIds.value.length - 1]
+  
+  if (sourceId === targetId) return
+  
+  await store.createRelation(sourceId, targetId, type)
 }
 
 async function runForceLayout() {
@@ -839,17 +1289,110 @@ async function saveAllPositions() {
   }
 }
 
+async function executeBatchDelete() {
+  if (selectedNodeIds.value.length === 0) return
+  
+  await store.batchDeleteNodes(selectedNodeIds.value)
+  showBatchDeleteModal.value = false
+  selectedNodeIds.value = []
+}
+
+async function executeBatchTagUpdate() {
+  if (selectedNodeIds.value.length === 0) return
+  
+  const tags = batchTagInput.value.split(',').map(t => t.trim()).filter(t => t)
+  await store.batchUpdateNodesTags(selectedNodeIds.value, tags)
+  showBatchTagModal.value = false
+  batchTagInput.value = ''
+}
+
+async function executeCreateGroup() {
+  if (selectedNodeIds.value.length === 0 || !newGroupName.value) return
+  
+  await store.createGroup({
+    name: newGroupName.value,
+    color: newGroupColor.value,
+    node_ids: [...selectedNodeIds.value]
+  })
+  
+  showCreateGroupModal.value = false
+  newGroupName.value = ''
+  newGroupColor.value = '#8B5CF6'
+  emit('group-change')
+}
+
+function toggleGroupCollapse(group) {
+  store.updateGroup(group.id, { is_collapsed: !group.is_collapsed })
+}
+
+function resetNodeStyle() {
+  nodeStyleColor.value = '#3B82F6'
+  nodeStyleSize.value = 1
+}
+
+async function saveNodeStyle() {
+  if (!editingNode.value) return
+  
+  await store.updateNodeStyle(editingNode.value.id, {
+    color: nodeStyleColor.value,
+    size: nodeStyleSize.value
+  })
+  
+  showNodeStyleModal.value = false
+  editingNode.value = null
+}
+
+function handleKeyDown(event) {
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (selectedNodeIds.value.length > 0 && !event.target.matches('input, textarea')) {
+      event.preventDefault()
+      showBatchDeleteModal.value = true
+    }
+    return
+  }
+  
+  if ((event.ctrlKey || event.metaKey) && event.key === 'z') {
+    event.preventDefault()
+    if (store.canUndo()) {
+      store.undo()
+    }
+    return
+  }
+  
+  if ((event.ctrlKey || event.metaKey) && (event.key === 'y' || (event.key === 'z' && event.shiftKey))) {
+    event.preventDefault()
+    if (store.canRedo()) {
+      store.redo()
+    }
+    return
+  }
+  
+  if (event.key === 'Escape') {
+    clearSelection()
+    return
+  }
+}
+
+watch(() => showNodeStyleModal.value, (val) => {
+  if (val && editingNode.value) {
+    nodeStyleColor.value = editingNode.value.color || '#3B82F6'
+    nodeStyleSize.value = editingNode.value.size || 1
+  }
+})
+
 onMounted(() => {
   props.nodes.forEach((node, index) => {
     getNodePosition(node.id, index)
   })
+  
+  if (graphContainer.value) {
+    graphContainer.value.focus()
+  }
 })
 
 onUnmounted(() => {
   document.removeEventListener('mousemove', handleDragMove)
   document.removeEventListener('mouseup', handleDragEnd)
-  document.removeEventListener('touchmove', handleDragMove)
-  document.removeEventListener('touchend', handleDragEnd)
 })
 </script>
 
@@ -864,6 +1407,7 @@ onUnmounted(() => {
   background-size: 20px 20px;
   overflow: hidden;
   position: relative;
+  outline: none;
 }
 
 .panning {
@@ -874,11 +1418,38 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.relation-hovered line {
+.relation-hovered line,
+.relation-hovered path {
   filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.3));
 }
 
-.relation-selected line {
+.relation-selected line,
+.relation-selected path {
   filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.6));
+}
+
+.alignment-line {
+  pointer-events: none;
+}
+
+.box-selection {
+  pointer-events: none;
+}
+
+.dragging {
+  opacity: 0.8;
+}
+
+.group-background {
+  transition: fill 0.2s ease;
+}
+
+.group-background:hover {
+  fill-opacity: 0.2;
+}
+
+.group-label {
+  pointer-events: none;
+  user-select: none;
 }
 </style>
