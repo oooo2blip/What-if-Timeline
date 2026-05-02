@@ -34,6 +34,9 @@ export const useTimelineStore = defineStore('timeline', () => {
   const historyStack = ref([])
   const historyIndex = ref(-1)
   const MAX_HISTORY_SIZE = 50
+  const isContinuousOperation = ref(false)
+  const pendingContinuousAction = ref(null)
+  const undoRedoInProgress = ref(false)
 
   const sortedNodes = computed(() => {
     return [...nodes.value].sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -72,9 +75,15 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function createNode(data) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await nodesApi.create(data)
       nodes.value.push(response.data)
+      
+      saveDiscreteAction('createNode', snapshotBefore, { nodeId: response.data.id })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '创建节点失败'
@@ -88,6 +97,9 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function updateNode(id, data) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await nodesApi.update(id, data)
       const index = nodes.value.findIndex(n => n.id === id)
@@ -97,6 +109,9 @@ export const useTimelineStore = defineStore('timeline', () => {
       if (currentNode.value?.id === id) {
         currentNode.value = response.data
       }
+      
+      saveDiscreteAction('updateNode', snapshotBefore, { nodeId: id })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '更新节点失败'
@@ -110,12 +125,18 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function deleteNode(id) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       await nodesApi.delete(id)
       nodes.value = nodes.value.filter(n => n.id !== id)
       if (currentNode.value?.id === id) {
         currentNode.value = null
       }
+      
+      saveDiscreteAction('deleteNode', snapshotBefore, { nodeId: id })
+      
       return true
     } catch (err) {
       error.value = err.response?.data?.error || '删除节点失败'
@@ -579,6 +600,9 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function createRelation(sourceId, targetId, type) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await relationsApi.create({
         source_id: sourceId,
@@ -586,6 +610,13 @@ export const useTimelineStore = defineStore('timeline', () => {
         type
       })
       relations.value.push(response.data)
+      
+      saveDiscreteAction('createRelation', snapshotBefore, { 
+        relationId: response.data.id,
+        sourceId, 
+        targetId 
+      })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '创建关系失败'
@@ -599,9 +630,15 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function deleteRelation(relationId) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       await relationsApi.delete(relationId)
       relations.value = relations.value.filter(r => r.id !== relationId)
+      
+      saveDiscreteAction('deleteRelation', snapshotBefore, { relationId })
+      
       return true
     } catch (err) {
       error.value = err.response?.data?.error || '删除关系失败'
@@ -734,6 +771,9 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function updateNodeStyle(nodeId, style) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await nodesApi.update(nodeId, style)
       const index = nodes.value.findIndex(n => n.id === nodeId)
@@ -743,6 +783,9 @@ export const useTimelineStore = defineStore('timeline', () => {
       if (currentNode.value?.id === nodeId) {
         currentNode.value = response.data
       }
+      
+      saveDiscreteAction('updateStyle', snapshotBefore, { nodeId })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '更新节点样式失败'
@@ -756,12 +799,18 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function updateRelationType(relationId, type) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await relationsApi.update(relationId, { type })
       const index = relations.value.findIndex(r => r.id === relationId)
       if (index !== -1) {
         relations.value[index] = response.data
       }
+      
+      saveDiscreteAction('updateRelation', snapshotBefore, { relationId })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '更新关系类型失败'
@@ -791,9 +840,18 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function createGroup(data) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await groupsApi.create(data)
       groups.value.push(response.data)
+      
+      saveDiscreteAction('createGroup', snapshotBefore, { 
+        groupId: response.data.id,
+        name: data.name 
+      })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '创建分组失败'
@@ -826,9 +884,15 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function deleteGroup(groupId) {
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       await groupsApi.delete(groupId)
       groups.value = groups.value.filter(g => g.id !== groupId)
+      
+      saveDiscreteAction('deleteGroup', snapshotBefore, { groupId })
+      
       return true
     } catch (err) {
       error.value = err.response?.data?.error || '删除分组失败'
@@ -882,6 +946,9 @@ export const useTimelineStore = defineStore('timeline', () => {
     
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await batchApi.deleteNodes(nodeIds)
       nodes.value = nodes.value.filter(n => !nodeIds.includes(n.id))
@@ -894,6 +961,9 @@ export const useTimelineStore = defineStore('timeline', () => {
       if (currentNode.value && nodeIds.includes(currentNode.value.id)) {
         currentNode.value = null
       }
+      
+      saveDiscreteAction('batchDelete', snapshotBefore, { nodeIds: [...nodeIds] })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '批量删除节点失败'
@@ -909,6 +979,9 @@ export const useTimelineStore = defineStore('timeline', () => {
     
     loading.value = true
     error.value = null
+    
+    const snapshotBefore = createMemorySnapshot()
+    
     try {
       const response = await batchApi.updateNodesTags(nodeIds, tags)
       if (response.data && response.data.nodes) {
@@ -922,6 +995,12 @@ export const useTimelineStore = defineStore('timeline', () => {
           }
         }
       }
+      
+      saveDiscreteAction('batchUpdateTags', snapshotBefore, { 
+        nodeIds: [...nodeIds],
+        tags 
+      })
+      
       return response.data
     } catch (err) {
       error.value = err.response?.data?.error || '批量更新标签失败'
@@ -932,18 +1011,145 @@ export const useTimelineStore = defineStore('timeline', () => {
     }
   }
 
-  function saveToHistory(action) {
+  function deepClone(obj) {
+    if (obj === null || typeof obj !== 'object') return obj
+    if (obj instanceof Date) return new Date(obj)
+    if (obj instanceof Array) {
+      return obj.map(item => deepClone(item))
+    }
+    const cloned = {}
+    for (const key in obj) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        cloned[key] = deepClone(obj[key])
+      }
+    }
+    return cloned
+  }
+
+  function createMemorySnapshot() {
+    return {
+      nodes: deepClone(nodes.value),
+      relations: deepClone(relations.value),
+      groups: deepClone(groups.value)
+    }
+  }
+
+  function restoreMemorySnapshot(snapshot) {
+    if (!snapshot) return
+    
+    undoRedoInProgress.value = true
+    
+    try {
+      nodes.value = deepClone(snapshot.nodes || [])
+      relations.value = deepClone(snapshot.relations || [])
+      groups.value = deepClone(snapshot.groups || [])
+      
+      if (currentNode.value) {
+        const foundNode = nodes.value.find(n => n.id === currentNode.value.id)
+        currentNode.value = foundNode ? deepClone(foundNode) : null
+      }
+    } finally {
+      undoRedoInProgress.value = false
+    }
+  }
+
+  function getActionLabel(actionType) {
+    const labels = {
+      'createNode': '创建节点',
+      'deleteNode': '删除节点',
+      'updateNode': '更新节点',
+      'updatePosition': '移动节点',
+      'updateStyle': '修改节点样式',
+      'createRelation': '创建关系',
+      'deleteRelation': '删除关系',
+      'updateRelation': '修改关系',
+      'createGroup': '创建分组',
+      'deleteGroup': '删除分组',
+      'batchDelete': '批量删除节点',
+      'batchUpdateTags': '批量设置标签',
+      'moveNodes': '移动多个节点'
+    }
+    return labels[actionType] || actionType
+  }
+
+  function saveDiscreteAction(actionType, snapshotBefore, extraData = null) {
+    if (undoRedoInProgress.value) return
+    if (isContinuousOperation.value) return
+    
     if (historyIndex.value < historyStack.value.length - 1) {
       historyStack.value = historyStack.value.slice(0, historyIndex.value + 1)
     }
     
-    historyStack.value.push(action)
+    const historyItem = {
+      id: Date.now().toString(),
+      type: 'discrete',
+      action: actionType,
+      label: getActionLabel(actionType),
+      snapshotBefore: snapshotBefore,
+      snapshotAfter: createMemorySnapshot(),
+      data: extraData,
+      timestamp: Date.now()
+    }
+    
+    historyStack.value.push(historyItem)
     
     if (historyStack.value.length > MAX_HISTORY_SIZE) {
       historyStack.value.shift()
     } else {
       historyIndex.value++
     }
+  }
+
+  function startContinuousAction(actionType, extraData = null) {
+    if (undoRedoInProgress.value) return false
+    
+    isContinuousOperation.value = true
+    pendingContinuousAction.value = {
+      action: actionType,
+      label: getActionLabel(actionType),
+      snapshotBefore: createMemorySnapshot(),
+      data: extraData
+    }
+    
+    return true
+  }
+
+  function endContinuousAction() {
+    if (!isContinuousOperation.value || !pendingContinuousAction.value) {
+      isContinuousOperation.value = false
+      return
+    }
+    
+    if (historyIndex.value < historyStack.value.length - 1) {
+      historyStack.value = historyStack.value.slice(0, historyIndex.value + 1)
+    }
+    
+    const historyItem = {
+      id: Date.now().toString(),
+      type: 'continuous',
+      action: pendingContinuousAction.value.action,
+      label: pendingContinuousAction.value.label,
+      snapshotBefore: pendingContinuousAction.value.snapshotBefore,
+      snapshotAfter: createMemorySnapshot(),
+      data: pendingContinuousAction.value.data,
+      timestamp: Date.now()
+    }
+    
+    historyStack.value.push(historyItem)
+    
+    if (historyStack.value.length > MAX_HISTORY_SIZE) {
+      historyStack.value.shift()
+    } else {
+      historyIndex.value++
+    }
+    
+    isContinuousOperation.value = false
+    pendingContinuousAction.value = null
+  }
+
+  function cancelContinuousAction() {
+    isContinuousOperation.value = false
+    pendingContinuousAction.value = null
   }
 
   function canUndo() {
@@ -957,29 +1163,38 @@ export const useTimelineStore = defineStore('timeline', () => {
   async function undo() {
     if (!canUndo()) return null
     
-    const action = historyStack.value[historyIndex.value]
+    const historyItem = historyStack.value[historyIndex.value]
+    
+    restoreMemorySnapshot(historyItem.snapshotBefore)
+    
     historyIndex.value--
     
-    if (action.type === 'createSnapshot' && action.snapshotId) {
-      await restoreSnapshot(action.snapshotId)
-      return action
-    }
-    
-    return action
+    return historyItem
   }
 
   async function redo() {
     if (!canRedo()) return null
     
     historyIndex.value++
-    const action = historyStack.value[historyIndex.value]
+    const historyItem = historyStack.value[historyIndex.value]
     
-    if (action.type === 'createSnapshot' && action.snapshotId) {
-      await restoreSnapshot(action.snapshotId)
-      return action
+    restoreMemorySnapshot(historyItem.snapshotAfter)
+    
+    return historyItem
+  }
+
+  function getCurrentHistoryLabel() {
+    if (canUndo()) {
+      return historyStack.value[historyIndex.value]?.label || ''
     }
-    
-    return action
+    return ''
+  }
+
+  function getNextHistoryLabel() {
+    if (canRedo()) {
+      return historyStack.value[historyIndex.value + 1]?.label || ''
+    }
+    return ''
   }
 
   return {
@@ -1067,6 +1282,14 @@ export const useTimelineStore = defineStore('timeline', () => {
     canUndo,
     canRedo,
     undo,
-    redo
+    redo,
+    isContinuousOperation,
+    startContinuousAction,
+    endContinuousAction,
+    cancelContinuousAction,
+    getCurrentHistoryLabel,
+    getNextHistoryLabel,
+    createMemorySnapshot,
+    restoreMemorySnapshot
   }
 })
